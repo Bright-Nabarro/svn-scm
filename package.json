@@ -1,22 +1,22 @@
 {
-    "name": "subversion-workbench",
-    "displayName": "Subversion Workbench",
+    "name": "svn-for-vscode",
+    "displayName": "SVN for VSCode",
     "description": "Fast, maintained Subversion source control for VS Code",
     "version": "2.25.0",
-    "publisher": "antonm030481",
+    "publisher": "lin17",
     "engines": {
         "vscode": "^1.86.0"
     },
     "private": true,
     "license": "MIT",
     "icon": "images/subversion-workbench.png",
-    "homepage": "https://github.com/AntonM030481/svn-scm/blob/master/README.md",
+    "homepage": "https://github.com/Bright-Nabarro/svn-scm/blob/master/README.md",
     "repository": {
         "type": "git",
-        "url": "https://github.com/AntonM030481/svn-scm.git"
+        "url": "https://github.com/Bright-Nabarro/svn-scm.git"
     },
     "bugs": {
-        "url": "https://github.com/AntonM030481/svn-scm/issues"
+        "url": "https://github.com/Bright-Nabarro/svn-scm/issues"
     },
     "categories": [
         "Other",
@@ -88,7 +88,7 @@
                 {
                     "id": "svnActivity",
                     "title": "Subversion",
-                    "icon": "icons/subversion-workbench.svg"
+                    "icon": "icons/svn-sidebar.svg"
                 }
             ]
         },

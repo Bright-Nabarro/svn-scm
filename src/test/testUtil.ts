@@ -176,11 +176,11 @@ export function destroyAllTempPaths() {
   }
 }
 
+export const EXTENSION_ID = "lin17.svn-for-vscode";
+
 export function activeExtension() {
   return new Promise<void>((resolve, reject) => {
-    const extension = extensions.getExtension(
-      "antonm030481.subversion-workbench"
-    );
+    const extension = extensions.getExtension(EXTENSION_ID);
     if (!extension) {
       reject();
       return;

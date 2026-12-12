@@ -1,12 +1,13 @@
-# Subversion Workbench for Visual Studio Code
+# SVN for VSCode
 
-> Independent maintained fork of [JohnstonCode/svn-scm](https://github.com/JohnstonCode/svn-scm).
-> Subversion Workbench is not affiliated with or endorsed by the original publisher.
+> Independent maintained fork of [AntonM030481/svn-scm](https://github.com/AntonM030481/svn-scm)
+> and [JohnstonCode/svn-scm](https://github.com/JohnstonCode/svn-scm).
+> SVN for VSCode is not affiliated with or endorsed by the original publishers.
 
 Modern Subversion integration for everyday development in VS Code, including
 large working copies and multi-root workspaces.
 
-![CI](https://github.com/AntonM030481/svn-scm/actions/workflows/main.yml/badge.svg)
+![CI](https://github.com/Bright-Nabarro/svn-scm/actions/workflows/main.yml/badge.svg)
 
 ## Highlights
 
@@ -34,7 +35,7 @@ On Windows, TortoiseSVN users must install **Command Line Tools** and make
 ## Installation
 
 The distinct Marketplace identity for this maintained fork is
-`antonm030481.subversion-workbench`. When Marketplace installation is
+`lin17.svn-for-vscode`. When Marketplace installation is
 unavailable, install the latest GitHub Release manually.
 
 For manual or offline installation, see
@@ -156,21 +157,22 @@ validation, and settings that require a refresh or reload.
 ## Feedback and contributing
 
 - Report bugs, suggestions, and documentation requests in
-  [Issues](https://github.com/AntonM030481/svn-scm/issues).
+  [Issues](https://github.com/Bright-Nabarro/svn-scm/issues).
 - Contributions are welcome through
-  [pull requests](https://github.com/AntonM030481/svn-scm/pulls).
+  [pull requests](https://github.com/Bright-Nabarro/svn-scm/pulls).
 - See the [maintainer documentation](docs/README.md) for architecture,
   development, testing, and release details.
 
 ## Project history
 
-Subversion Workbench is an independent maintained fork of
+SVN for VSCode is an independent maintained fork of
+[AntonM030481/svn-scm](https://github.com/AntonM030481/svn-scm) and
 [JohnstonCode/svn-scm](https://github.com/JohnstonCode/svn-scm), with its own
 Marketplace identity and branding. It is not affiliated with or endorsed by the
-original publisher. See the
+original publishers. See the
 [original contributors](https://github.com/JohnstonCode/svn-scm/graphs/contributors).
 
 The existing `svn.*` command and configuration namespace is intentionally kept
 for compatibility with current users and settings. Prebuilt VSIX packages remain
 available from
-[GitHub Releases](https://github.com/AntonM030481/svn-scm/releases/latest).
+[GitHub Releases](https://github.com/Bright-Nabarro/svn-scm/releases/latest).

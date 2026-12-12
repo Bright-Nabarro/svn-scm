@@ -16,6 +16,8 @@ scss/**
 src/**
 svn-scm.vsix
 *.vsix
+*.ps1
+build/**
 AGENTS.md
 CHANGELOG.md
 docs/**
@@ -28,6 +30,7 @@ tslint.json
 vsc-extension-quickstart.md
 .dependabot/**
 images/docs/**
+images/*.svg
 bin
 webpack.config.js
 

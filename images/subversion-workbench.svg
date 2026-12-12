@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#17191E"/>
+      <stop offset="100%" stop-color="#090A0D"/>
+    </linearGradient>
+  </defs>
+  <!-- Matte black rounded base -->
+  <rect x="0" y="0" width="256" height="256" rx="36" fill="url(#bg)"/>
+  <!-- Crisp white frame -->
+  <rect x="16" y="16" width="224" height="224" rx="22" fill="none" stroke="#FFFFFF" stroke-width="6"/>
+
+  <!-- Minimalist geometric stylized SVN -->
+  <g transform="translate(127 114) skewX(-7) translate(-128 -114)"
+     fill="none" stroke="#FFFFFF" stroke-width="13" stroke-linecap="round" stroke-linejoin="round">
+    <!-- S -->
+    <path d="M 88 86 C 85 77, 63 75, 55 84 C 48 92, 53 104, 70 110 C 87 116, 93 128, 86 139 C 79 149, 56 149, 49 139"/>
+    <!-- V -->
+    <path d="M 106 80 L 128 146 L 150 80"/>
+    <!-- N -->
+    <path d="M 168 146 L 168 80 L 207 146 L 207 80"/>
+  </g>
+
+  <!-- Minimalist underline with subtle SVN revision-node dot -->
+  <rect x="46" y="174" width="144" height="9" rx="4.5" fill="#FFFFFF"/>
+  <circle cx="205.5" cy="178.5" r="5.5" fill="#FFFFFF"/>
+</svg>

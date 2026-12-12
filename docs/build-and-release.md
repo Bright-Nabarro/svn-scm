@@ -105,16 +105,17 @@ of the change.
 
 ## Marketplace identity
 
-The GitHub repository remains `AntonM030481/svn-scm`, but the distributable
-extension uses the distinct product identity **Subversion Workbench** and
-Marketplace identifier `antonm030481.subversion-workbench`.
+The GitHub repository is `Bright-Nabarro/svn-scm`, and the distributable
+extension uses the distinct product identity **SVN for VSCode** and
+Marketplace identifier `lin17.svn-for-vscode`.
 
-This project is an independent maintained fork of `JohnstonCode/svn-scm`.
+This project is an independent maintained fork of `AntonM030481/svn-scm`
+(itself a fork of `JohnstonCode/svn-scm`).
 Keep that attribution and non-affiliation statement prominent in Marketplace
-documentation. Do not reuse the removed `svn-scm-modern` Marketplace identity
-or inherited upstream logo assets. The product name and logo must remain
-visually distinct from the original extension to avoid Marketplace search
-confusion.
+documentation. Do not reuse the removed `svn-scm-modern` or upstream
+`antonm030481.subversion-workbench` Marketplace identities or inherited upstream
+logo assets. The product name and logo must remain visually distinct from
+upstream extensions to avoid Marketplace search confusion.
 
 The existing `svn.*` commands, configuration keys, URI schemes, and SCM
 provider behavior are compatibility surfaces and are not part of the Marketplace

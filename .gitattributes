@@ -1,0 +1,4 @@
+# Normalize text files to LF in the working tree on every platform.
+# This keeps Prettier's default endOfLine check consistent regardless of
+# the local core.autocrlf setting. Binary files are detected automatically.
+* text=auto eol=lf
