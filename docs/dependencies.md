@@ -34,10 +34,17 @@ validated value rather than applying different rules to the raw version string.
 
 ## Updating dependencies
 
-See the [2026-09-13 audit](dependency-audit-2026-09-13.md) for reproducible
-commands, reviewed advisory IDs, compatible lockfile updates, and the explicit
-Mocha tooling exception. Audit the entire graph: bundled runtime libraries also
-live in `devDependencies`, so a production-only dependency audit is insufficient.
+Run the full audit after every dependency update:
+
+```sh
+yarn install --immutable
+yarn npm audit --all --recursive --json
+```
+
+A network/registry error is a failed audit, not an empty finding set. Audit the
+entire graph: bundled runtime libraries also live in `devDependencies`, so a
+production-only dependency audit is insufficient. The intentional Mocha 10
+exception is explained under "Why the compatibility pins remain" below.
 
 For routine patch or minor updates:
 
@@ -106,5 +113,5 @@ behaviors, including the existing CP1251 sample classified as
 it does not claim that every classification is correct. Consolidating detectors
 or changing priority semantics is a behavior change requiring focused tests and
 updated setting documentation. Buffered versus streaming decoding is described
-in [Architecture](architecture.md); broader settings interactions are tracked
-in [#95](https://github.com/AntonM030481/svn-scm/issues/95).
+in [Architecture](architecture.md); broader settings interactions are described
+in [Settings behavior](settings.md).

@@ -9,11 +9,13 @@ released.
 - [Design principles](design-principles.md) — strategy, rationale, and guardrails
 - [Status and refresh](status-and-refresh.md) — status projection and refresh invariants
 - [Repository discovery](repository-discovery.md) — working-copy discovery and routing
+- [Staging model](staging.md) — Git-like whole-file staging on SVN changelists
 - [Development](development.md) — local setup and common commands
 - [Testing](testing.md) — unit, integration, and CI coverage
 - [Build and release](build-and-release.md) — bundling, packaging, and releases
 - [Dependencies](dependencies.md) — dependency roles and update constraints
 - [Maintenance](maintenance.md) — compatibility and lifecycle conventions
+- [TODO](TODO.md) — planned feature and maintenance work
 
 Coding agents must also follow the repository-level [`AGENTS.md`](../AGENTS.md).
 
