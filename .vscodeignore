@@ -30,6 +30,7 @@ tslint.json
 vsc-extension-quickstart.md
 .dependabot/**
 images/docs/**
+images/*.svg
 bin
 webpack.config.js
 

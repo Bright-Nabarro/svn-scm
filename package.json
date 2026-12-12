@@ -88,7 +88,7 @@
                 {
                     "id": "svnActivity",
                     "title": "Subversion",
-                    "icon": "icons/subversion-workbench.svg"
+                    "icon": "icons/svn-sidebar.svg"
                 }
             ]
         },
