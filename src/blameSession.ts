@@ -44,7 +44,8 @@ export class BlameSession implements Disposable {
   constructor(
     public readonly repository: Repository,
     private lines: SvnBlameLine[],
-    private fileBlameEnabled = false
+    private fileBlameEnabled = false,
+    private blameEnabled = false
   ) {
     this.uniqueRevisionCount = new Set(lines.map(line => line.revision)).size;
   }
@@ -106,7 +107,12 @@ export class BlameSession implements Disposable {
   }
 
   public renderGutter(editor: TextEditor): void {
-    if (this.disposed || this.fileBlameEnabled || editor.document.isClosed) {
+    if (
+      this.disposed ||
+      !this.blameEnabled ||
+      this.fileBlameEnabled ||
+      editor.document.isClosed
+    ) {
       return;
     }
 
@@ -123,12 +129,32 @@ export class BlameSession implements Disposable {
     this.fileBlameEnabled = enabled;
     this.fileBlameRendered = new WeakMap();
     if (enabled) {
+      this.decorations.clearActive();
       this.decorations.clearGutter();
       this.renderFileBlame(editor);
     } else {
       this.decorations.clearFileBlame();
-      this.renderGutter(editor);
+      if (this.blameEnabled) {
+        this.renderGutter(editor);
+        void this.select(editor);
+      }
     }
+  }
+
+  public setBlameEnabled(editor: TextEditor, enabled: boolean): void {
+    if (this.disposed || this.blameEnabled === enabled) return;
+    this.blameEnabled = enabled;
+    if (!enabled) {
+      this.decorations.clearActive();
+      this.decorations.clearGutter();
+    } else if (!this.fileBlameEnabled) {
+      this.renderGutter(editor);
+      void this.select(editor);
+    }
+  }
+
+  public isBlameEnabled(): boolean {
+    return this.blameEnabled;
   }
 
   public isFileBlameEnabled(): boolean {
@@ -182,6 +208,7 @@ export class BlameSession implements Disposable {
 
     const renderActive = () => {
       if (!isCurrent()) return;
+      if (!this.blameEnabled || this.fileBlameEnabled) return;
       this.decorations.renderActive(
         editor,
         blame,

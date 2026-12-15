@@ -21,6 +21,7 @@ import { Status } from "./common/types";
 interface PendingBlame {
   repository?: Repository;
   controller: AbortController;
+  blame?: boolean;
   fileBlame?: boolean;
 }
 
@@ -172,11 +173,32 @@ export class BlameController implements Disposable {
     if (!editor || editor.document.uri.scheme !== "file") return;
 
     const file = editor.document.uri.fsPath;
-    if (this.sessions.has(file) || this.pendingBlame.has(file)) {
-      this.clear(file);
-    } else {
-      await this.show(editor, true);
+    const pending = this.pendingBlame.get(file);
+    if (pending) {
+      if (pending.blame) {
+        pending.blame = false;
+        if (!pending.fileBlame) {
+          pending.controller.abort();
+          this.pendingBlame.delete(file);
+        }
+      } else {
+        pending.blame = true;
+      }
+      return;
     }
+
+    const existing = this.sessions.get(file);
+    if (existing) {
+      if (!existing.isBlameEnabled()) {
+        existing.setBlameEnabled(editor, true);
+      } else {
+        existing.setBlameEnabled(editor, false);
+        if (!existing.isFileBlameEnabled()) this.clear(file);
+      }
+      return;
+    }
+
+    await this.show(editor, true);
   }
 
   private async toggleFileActive(): Promise<void> {
@@ -187,22 +209,31 @@ export class BlameController implements Disposable {
     const pending = this.pendingBlame.get(file);
     if (pending) {
       pending.fileBlame = !(pending.fileBlame ?? false);
+      if (!pending.fileBlame && !pending.blame) {
+        pending.controller.abort();
+        this.pendingBlame.delete(file);
+      }
       return;
     }
 
     const existing = this.sessions.get(file);
     if (existing) {
-      existing.toggleFileBlame(editor);
+      if (existing.isFileBlameEnabled() && !existing.isBlameEnabled()) {
+        this.clear(file);
+      } else {
+        existing.toggleFileBlame(editor);
+      }
       return;
     }
 
-    await this.show(editor, true, true);
+    await this.show(editor, true, true, false);
   }
 
   private async show(
     editor: TextEditor,
     interactive: boolean,
-    initialFileBlame = false
+    initialFileBlame = false,
+    initialBlame = true
   ): Promise<void> {
     const document = editor.document;
     const file = document.uri.fsPath;
@@ -221,7 +252,15 @@ export class BlameController implements Disposable {
     if (existing) {
       if (initialFileBlame) {
         existing.setFileBlameEnabled(editor, true);
-      } else {
+      }
+      if (initialBlame) {
+        if (existing.isBlameEnabled()) {
+          if (!initialFileBlame) existing.render(editor);
+        } else {
+          existing.setBlameEnabled(editor, true);
+        }
+      }
+      if (!initialFileBlame && !initialBlame) {
         existing.render(editor);
       }
       return;
@@ -229,11 +268,13 @@ export class BlameController implements Disposable {
     const pending = this.pendingBlame.get(file);
     if (pending) {
       if (initialFileBlame) pending.fileBlame = true;
+      if (initialBlame) pending.blame = true;
       return;
     }
 
     const request: PendingBlame = {
       controller: new AbortController(),
+      blame: initialBlame || undefined,
       fileBlame: initialFileBlame || undefined
     };
     const documentVersion = document.version;
@@ -280,7 +321,8 @@ export class BlameController implements Disposable {
       const session = new BlameSession(
         repository,
         lines,
-        request.fileBlame ?? false
+        request.fileBlame ?? false,
+        request.blame ?? false
       );
       this.sessions.set(file, session);
       session.render(editor);
@@ -341,8 +383,12 @@ export class BlameController implements Disposable {
       this.sessions.get(file)?.isFileBlameEnabled() ??
       this.pendingBlame.get(file)?.fileBlame ??
       false;
+    const blameEnabled =
+      this.sessions.get(file)?.isBlameEnabled() ??
+      this.pendingBlame.get(file)?.blame ??
+      false;
     this.clear(file);
-    void this.show(editor, false, fileBlameEnabled);
+    void this.show(editor, false, fileBlameEnabled, blameEnabled);
   }
 
   private isRequestCurrent(

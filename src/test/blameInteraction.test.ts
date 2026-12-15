@@ -108,7 +108,9 @@ suite("Blame interaction", () => {
       [
         { line: 1, revision: "7" },
         { line: 2, revision: "7" }
-      ]
+      ],
+      false,
+      true
     );
     const rendered: Array<[number, string | undefined]> = [];
     (session as any).decorations = {
@@ -156,7 +158,9 @@ suite("Blame interaction", () => {
       [
         { line: 1, revision: "7" },
         { line: 2, revision: "8" }
-      ]
+      ],
+      false,
+      true
     );
     (session as any).decorations = {
       clearActive() {},
@@ -259,7 +263,7 @@ suite("Blame interaction", () => {
   });
 
   test("skips viewport file blame rendering without visible ranges", () => {
-    const session = new BlameSession({} as Repository, [], true);
+    const session = new BlameSession({} as Repository, [], true, false);
     (session as any).uniqueRevisionCount = 2001;
     const target = recordingEditor("/blame/empty-viewport.txt", [], 10001);
     let renders = 0;
@@ -284,8 +288,9 @@ suite("Blame interaction", () => {
   test("skips gutter rendering while file blame is enabled and restores it when disabled", () => {
     const session = new BlameSession(
       {} as Repository,
-      [{ line: 1, revision: "7" }],
-      true
+      [{ line: 1, revision: "-" }],
+      true,
+      false
     );
     const target = recordingEditor("/blame/file-blame-no-gutter.txt", [0], 1);
     const events: string[] = [];
@@ -312,6 +317,9 @@ suite("Blame interaction", () => {
       assert.deepStrictEqual(events, ["renderFileBlame"]);
 
       session.setFileBlameEnabled(target.editor, false);
+      assert.deepStrictEqual(events, ["renderFileBlame", "clearFileBlame"]);
+
+      session.setBlameEnabled(target.editor, true);
       assert.deepStrictEqual(events, [
         "renderFileBlame",
         "clearFileBlame",
@@ -325,6 +333,17 @@ suite("Blame interaction", () => {
         "renderGutter",
         "clearGutter",
         "renderFileBlame"
+      ]);
+
+      session.setFileBlameEnabled(target.editor, false);
+      assert.deepStrictEqual(events, [
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter",
+        "clearGutter",
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter"
       ]);
     } finally {
       session.dispose();
@@ -615,6 +634,143 @@ suite("Blame interaction", () => {
       assert.equal(session.isFileBlameEnabled(), true);
     });
 
+    test("closes a file blame only session without leaving ordinary blame enabled", async () => {
+      const target = fullEditor("/blame/file-only.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).sessions.has(file), false);
+      assert.equal(blameCalls, 1);
+    });
+
+    test("preserves ordinary blame across file blame toggles", async () => {
+      const target = fullEditor("/blame/both.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isBlameEnabled(), true);
+      assert.equal(session.isFileBlameEnabled(), false);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).sessions.get(file), session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), true);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).sessions.get(file), session);
+      assert.equal(session.isFileBlameEnabled(), false);
+      assert.equal(session.isBlameEnabled(), true);
+    });
+
+    test("preserves file blame when ordinary blame is turned off", async () => {
+      const target = fullEditor("/blame/ordinary-off.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isBlameEnabled(), true);
+      assert.equal(session.isFileBlameEnabled(), true);
+
+      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      assert.equal((controller as any).sessions.get(file), session);
+      assert.equal(session.isBlameEnabled(), false);
+      assert.equal(session.isFileBlameEnabled(), true);
+    });
+
+    test("cancels a pending file blame request when file blame is toggled off", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const target = fullEditor("/blame/cancel-file.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      const open = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).pendingBlame.has(file), false);
+
+      blame.resolve([{ line: 1, revision: "-" }]);
+      await open;
+      assert.equal((controller as any).sessions.has(file), false);
+    });
+
+    test("cancels a pending ordinary blame request when blame is toggled off", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const target = fullEditor("/blame/cancel-ordinary.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      const open = (
+        commandHandlers.get("svn.blame.toggle") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      assert.equal((controller as any).pendingBlame.has(file), false);
+
+      blame.resolve([{ line: 1, revision: "-" }]);
+      await open;
+      assert.equal((controller as any).sessions.has(file), false);
+    });
+
     test("preserves the file blame column when auto blame restarts on save", async () => {
       const target = fullEditor("/blame/save.txt");
       const file = target.document.uri.fsPath;
@@ -647,6 +803,42 @@ suite("Blame interaction", () => {
       assert.ok(second);
       assert.notStrictEqual(second, first);
       assert.equal(blameCalls, 2);
+      assert.equal(second.isFileBlameEnabled(), true);
+    });
+
+    test("preserves both blame modes when auto blame restarts on save", async () => {
+      const target = fullEditor("/blame/save-both.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+
+      listeners.get("onDidSaveTextDocument")!(target.document);
+      for (let i = 0; i < 20; i++) {
+        const current = (controller as any).sessions.get(file);
+        if (current && current !== first && blameCalls >= 2) break;
+        await new Promise(resolve => setImmediate(resolve));
+      }
+
+      const second = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(second);
+      assert.notStrictEqual(second, first);
+      assert.equal(blameCalls, 2);
+      assert.equal(second.isBlameEnabled(), true);
       assert.equal(second.isFileBlameEnabled(), true);
     });
 
