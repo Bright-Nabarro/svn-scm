@@ -1,5 +1,20 @@
-import { Disposable, TextDocumentChangeEvent, TextEditor } from "vscode";
-import { BlameDecorations } from "./blameDecorations";
+import {
+  Disposable,
+  Hover,
+  Position,
+  Range,
+  TextDocument,
+  TextDocumentChangeEvent,
+  TextEditor
+} from "vscode";
+import { BlameDecorations, fileBlameHoverMarkdown } from "./blameDecorations";
+import {
+  fileBlameViewportRange,
+  fileBlameVisibleRange,
+  FileBlameViewportRange,
+  shouldRefreshFileBlameViewport,
+  shouldUseFileBlameViewport
+} from "./blameFormat";
 import { shiftBlameLines } from "./blameModel";
 import { SvnBlameLine } from "./parser/blameParser";
 import { Repository } from "./repository";
@@ -9,6 +24,15 @@ import { ISvnLogEntry } from "./common/types";
 export class BlameSession implements Disposable {
   private readonly logs = new Map<string, string>();
   private readonly decorations = new BlameDecorations();
+  private fileBlameRendered = new WeakMap<
+    TextEditor,
+    FileBlameViewportRange | undefined
+  >();
+  private uniqueRevisionCount = 0;
+  private readonly fileBlameTimers = new Map<
+    TextEditor,
+    ReturnType<typeof setTimeout>
+  >();
   private selectionGeneration = 0;
   private pendingLog?: {
     revision: string;
@@ -19,12 +43,116 @@ export class BlameSession implements Disposable {
 
   constructor(
     public readonly repository: Repository,
-    private lines: SvnBlameLine[]
-  ) {}
+    private lines: SvnBlameLine[],
+    private fileBlameEnabled = false
+  ) {
+    this.uniqueRevisionCount = new Set(lines.map(line => line.revision)).size;
+  }
 
   public render(editor: TextEditor): void {
     if (this.disposed) return;
+
+    if (this.fileBlameEnabled) {
+      this.cancelFileBlameTimer(editor);
+      this.renderFileBlame(editor);
+    } else {
+      this.cancelFileBlameTimers();
+      this.decorations.clearFileBlame();
+      this.fileBlameRendered = new WeakMap();
+    }
+
+    this.renderGutter(editor);
+  }
+
+  public renderFileBlame(editor: TextEditor): void {
+    if (this.disposed || !this.fileBlameEnabled || editor.document.isClosed) {
+      return;
+    }
+
+    const lineCount = editor.document.lineCount;
+    if (!shouldUseFileBlameViewport(lineCount, this.uniqueRevisionCount)) {
+      if (this.fileBlameRendered.has(editor)) return;
+      this.decorations.renderFileBlame(editor, this.lines, true);
+      this.fileBlameRendered.set(editor, undefined);
+      return;
+    }
+
+    const visible = fileBlameVisibleRange(editor.visibleRanges);
+    if (!visible) {
+      return;
+    }
+
+    const rendered = this.fileBlameRendered.get(editor);
+    if (
+      this.fileBlameRendered.has(editor) &&
+      rendered &&
+      !shouldRefreshFileBlameViewport(
+        visible.from,
+        visible.to,
+        rendered.from,
+        rendered.to,
+        undefined,
+        lineCount
+      )
+    ) {
+      return;
+    }
+
+    this.decorations.renderFileBlame(editor, this.lines, false);
+    this.fileBlameRendered.set(
+      editor,
+      fileBlameViewportRange(editor.visibleRanges, lineCount)
+    );
+  }
+
+  public renderGutter(editor: TextEditor): void {
+    if (this.disposed || editor.document.isClosed) return;
     this.decorations.renderGutter(editor, this.lines, this.logs);
+  }
+
+  public toggleFileBlame(editor: TextEditor): void {
+    this.setFileBlameEnabled(editor, !this.fileBlameEnabled);
+  }
+
+  public setFileBlameEnabled(editor: TextEditor, enabled: boolean): void {
+    if (this.disposed || this.fileBlameEnabled === enabled) return;
+    this.cancelFileBlameTimers();
+    this.fileBlameEnabled = enabled;
+    this.fileBlameRendered = new WeakMap();
+    if (enabled) {
+      this.renderFileBlame(editor);
+    } else {
+      this.decorations.clearFileBlame();
+    }
+  }
+
+  public isFileBlameEnabled(): boolean {
+    return this.fileBlameEnabled;
+  }
+
+  public getFileBlameHover(
+    document: TextDocument,
+    position: Position
+  ): Hover | undefined {
+    if (this.disposed || !this.fileBlameEnabled || position.character !== 0) {
+      return undefined;
+    }
+
+    const line = this.lines.find(item => item.line === position.line + 1);
+    if (!line) {
+      return undefined;
+    }
+
+    const range = new Range(
+      position.line,
+      0,
+      position.line,
+      document.lineAt(position.line).text.length
+    );
+    return new Hover(
+      fileBlameHoverMarkdown(line, this.logs.get(line.revision)),
+      range
+    );
   }
 
   public async select(editor: TextEditor): Promise<void> {
@@ -83,7 +211,7 @@ export class BlameSession implements Disposable {
       if (!entry || controller.signal.aborted || !isCurrent()) return;
 
       this.logs.set(blame.revision, entry.msg || "");
-      this.render(editor);
+      this.renderGutter(editor);
       renderActive();
     } catch (error) {
       if (
@@ -101,7 +229,7 @@ export class BlameSession implements Disposable {
 
   public applyDocumentChange(
     event: TextDocumentChangeEvent,
-    editor?: TextEditor
+    editors: readonly TextEditor[] = []
   ): void {
     if (this.disposed || !event.contentChanges.length) return;
 
@@ -122,10 +250,45 @@ export class BlameSession implements Disposable {
       }))
     );
 
-    if (editor) {
-      this.render(editor);
-      void this.select(editor);
+    this.uniqueRevisionCount = new Set(
+      this.lines.map(line => line.revision)
+    ).size;
+    this.fileBlameRendered = new WeakMap();
+    if (editors.length) {
+      for (const editor of editors) {
+        this.renderGutter(editor);
+      }
+      void this.select(editors[0]);
+      for (const editor of editors) {
+        this.scheduleFileBlameRender(editor);
+      }
     }
+  }
+
+  private scheduleFileBlameRender(editor: TextEditor): void {
+    if (this.disposed || !this.fileBlameEnabled) return;
+
+    this.cancelFileBlameTimer(editor);
+    const timer = setTimeout(() => {
+      this.fileBlameTimers.delete(editor);
+      if (!this.disposed && !editor.document.isClosed) {
+        this.renderFileBlame(editor);
+      }
+    }, 250);
+    this.fileBlameTimers.set(editor, timer);
+  }
+
+  private cancelFileBlameTimer(editor: TextEditor): void {
+    const timer = this.fileBlameTimers.get(editor);
+    if (timer) {
+      clearTimeout(timer);
+      this.fileBlameTimers.delete(editor);
+    }
+  }
+
+  private cancelFileBlameTimers(): void {
+    for (const timer of this.fileBlameTimers.values()) clearTimeout(timer);
+    this.fileBlameTimers.clear();
   }
 
   private getStartLineShift(
@@ -164,6 +327,7 @@ export class BlameSession implements Disposable {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.cancelFileBlameTimers();
     this.cancelSelection();
     this.decorations.dispose();
   }

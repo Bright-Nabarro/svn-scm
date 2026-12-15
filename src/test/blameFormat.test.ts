@@ -1,0 +1,252 @@
+import * as assert from "assert";
+import {
+  buildFileBlameEntries,
+  buildFileBlameRangeEntries,
+  fileBlameVisibleRange,
+  fileBlameText,
+  fileBlameViewportRange,
+  formatBlameDate,
+  revisionLabel,
+  shouldRefreshFileBlameViewport,
+  shouldUseFileBlameViewport,
+  sliceFileBlameLines
+} from "../blameFormat";
+
+suite("file blame formatting", () => {
+  test("labels committed and local revisions", () => {
+    assert.strictEqual(revisionLabel("123"), "r123");
+    assert.strictEqual(revisionLabel("-"), "local");
+  });
+
+  test("formats dates as yyyy/mm/dd", () => {
+    assert.strictEqual(formatBlameDate("2025-01-01T00:00:00Z"), "2025/01/01");
+    assert.strictEqual(formatBlameDate(undefined), "");
+    assert.strictEqual(formatBlameDate("not-a-date"), "");
+  });
+
+  test("aligns author, date, and revision", () => {
+    const text = fileBlameText({
+      line: 1,
+      revision: "42",
+      author: "alice",
+      date: "2025-01-01T00:00:00Z"
+    });
+    const [author, date, revision] = text.split(" · ");
+
+    assert.strictEqual(author.length, 24);
+    assert.strictEqual(author.trimEnd(), "alice");
+    assert.strictEqual(date, "2025/01/01");
+    assert.strictEqual(revision, "r42");
+  });
+
+  test("uses a fixed-width placeholder for missing dates", () => {
+    const text = fileBlameText({ line: 1, revision: "-", author: "alice" });
+
+    assert.strictEqual(text, `${"alice".padEnd(24, " ")} · ---------- · local`);
+  });
+
+  test("truncates long author names", () => {
+    const text = fileBlameText({
+      line: 1,
+      revision: "1",
+      author: "abcdefghijklmnopqrstuvwxyz"
+    });
+    const author = text.split(" · ")[0];
+
+    assert.strictEqual(author.length, 24);
+    assert.strictEqual(author, "abcdefghijklmnopqrstuvw…");
+  });
+
+  test("compacts consecutive lines from the same revision", () => {
+    const entries = buildFileBlameEntries(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "1", author: "alice" },
+        { line: 3, revision: "2", author: "bob" }
+      ],
+      true
+    );
+
+    assert.strictEqual(
+      entries[0].text,
+      fileBlameText({ line: 1, revision: "1", author: "alice" })
+    );
+    assert.strictEqual(entries[1].text, " ");
+    assert.strictEqual(
+      entries[2].text,
+      fileBlameText({ line: 3, revision: "2", author: "bob" })
+    );
+    assert.deepStrictEqual(
+      entries.map(entry => entry.leader),
+      [true, false, true]
+    );
+  });
+
+  test("can render every line without compaction", () => {
+    const entries = buildFileBlameEntries(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "1", author: "alice" }
+      ],
+      false
+    );
+
+    assert.deepStrictEqual(
+      entries.map(entry => entry.text),
+      [
+        fileBlameText({ line: 1, revision: "1", author: "alice" }),
+        fileBlameText({ line: 2, revision: "1", author: "alice" })
+      ]
+    );
+  });
+
+  test("keeps placeholders for edited and newly inserted lines", () => {
+    const entries = buildFileBlameRangeEntries(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 3, revision: "1", author: "alice" },
+        { line: 4, revision: "1", author: "alice" }
+      ],
+      0,
+      4
+    );
+
+    assert.deepStrictEqual(
+      entries.map(entry => [entry.line, entry.leader, entry.text]),
+      [
+        [1, true, fileBlameText({ line: 1, revision: "1", author: "alice" })],
+        [2, false, "\u00a0"],
+        [3, true, fileBlameText({ line: 3, revision: "1", author: "alice" })],
+        [4, false, "\u00a0"],
+        [5, false, "\u00a0"]
+      ]
+    );
+  });
+
+  test("builds a placeholder-only range for unattributed lines", () => {
+    assert.deepStrictEqual(buildFileBlameRangeEntries([], 2, 4), [
+      { line: 3, text: "\u00a0", leader: false },
+      { line: 4, text: "\u00a0", leader: false },
+      { line: 5, text: "\u00a0", leader: false }
+    ]);
+    assert.deepStrictEqual(buildFileBlameRangeEntries([], 2, 1), []);
+  });
+
+  test("pads the viewport range around the visible span", () => {
+    assert.deepStrictEqual(
+      fileBlameViewportRange(
+        [{ start: { line: 1000 }, end: { line: 1049 } }],
+        5000
+      ),
+      { from: 500, to: 1549 }
+    );
+  });
+
+  test("clamps the viewport range at document edges", () => {
+    assert.deepStrictEqual(
+      fileBlameViewportRange([{ start: { line: 0 }, end: { line: 10 } }], 100),
+      { from: 0, to: 99 }
+    );
+    assert.deepStrictEqual(
+      fileBlameViewportRange(
+        [{ start: { line: 4900 }, end: { line: 4950 } }],
+        5000
+      ),
+      { from: 4400, to: 4999 }
+    );
+  });
+
+  test("returns no viewport range without visible ranges", () => {
+    assert.strictEqual(fileBlameViewportRange([], 100), undefined);
+    assert.strictEqual(
+      fileBlameViewportRange([{ start: { line: 0 }, end: { line: 1 } }], 0),
+      undefined
+    );
+  });
+
+  test("slices blame lines by an inclusive zero-based range", () => {
+    const lines = [
+      { line: 1, revision: "1" },
+      { line: 4, revision: "2" },
+      { line: 7, revision: "3" },
+      { line: 9, revision: "4" }
+    ];
+
+    assert.deepStrictEqual(
+      sliceFileBlameLines(lines, 1, 6).map(line => line.line),
+      [4, 7]
+    );
+    assert.deepStrictEqual(
+      sliceFileBlameLines(lines, 0, 0).map(line => line.line),
+      [1]
+    );
+    assert.deepStrictEqual(sliceFileBlameLines(lines, 10, 20), []);
+    assert.deepStrictEqual(sliceFileBlameLines(lines, 5, 4), []);
+  });
+
+  test("sliced formatting matches filtering the full result", () => {
+    const lines = [
+      { line: 1, revision: "1", author: "a" },
+      { line: 4, revision: "2", author: "b" },
+      { line: 7, revision: "3", author: "c" },
+      { line: 9, revision: "4", author: "d" }
+    ];
+    const sliced = buildFileBlameEntries(
+      sliceFileBlameLines(lines, 1, 6),
+      false
+    );
+    const filtered = buildFileBlameEntries(lines, false).filter(
+      entry => entry.line - 1 >= 1 && entry.line - 1 <= 6
+    );
+
+    assert.deepStrictEqual(sliced, filtered);
+  });
+
+  test("reports the visible span", () => {
+    assert.deepStrictEqual(
+      fileBlameVisibleRange([
+        { start: { line: 3 }, end: { line: 9 } },
+        { start: { line: 12 }, end: { line: 15 } }
+      ]),
+      { from: 3, to: 15 }
+    );
+    assert.strictEqual(fileBlameVisibleRange([]), undefined);
+  });
+
+  test("uses viewport rendering only when both limits are exceeded", () => {
+    assert.strictEqual(shouldUseFileBlameViewport(10000, 2000), false);
+    assert.strictEqual(shouldUseFileBlameViewport(10001, 2000), false);
+    assert.strictEqual(shouldUseFileBlameViewport(10000, 2001), false);
+    assert.strictEqual(shouldUseFileBlameViewport(10001, 2001), true);
+  });
+
+  test("refreshes the viewport only near its rendered edges", () => {
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(700, 900, 500, 1549),
+      false
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(500, 900, 500, 1549),
+      true
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(700, 1500, 500, 1549),
+      true
+    );
+  });
+
+  test("does not refresh a viewport clamped at a document edge", () => {
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(9990, 9999, 9490, 9999, 150, 10000),
+      false
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(0, 40, 0, 540, 150, 10000),
+      false
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(4400, 4450, 0, 4500, 150, 10000),
+      true
+    );
+  });
+});

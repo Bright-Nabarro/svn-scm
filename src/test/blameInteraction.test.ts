@@ -3,16 +3,20 @@ import {
   commands,
   Disposable,
   EventEmitter,
+  Position,
+  Range,
   TextEditor,
   Uri,
   window,
   workspace
 } from "vscode";
 import { BlameController } from "../blameController";
+import { BlameDecorations } from "../blameDecorations";
 import { BlameSession } from "../blameSession";
+import { SvnBlameLine } from "../parser/blameParser";
 import { Repository } from "../repository";
 import { SourceControlManager } from "../source_control_manager";
-import { ISvnLogEntry } from "../common/types";
+import { ISvnLogEntry, Status } from "../common/types";
 import { activeExtension } from "./testUtil";
 
 function deferred<T>() {
@@ -33,6 +37,57 @@ function editor(file: string, line = 0): TextEditor {
     },
     selection: { active: { line } }
   } as TextEditor;
+}
+
+function fullEditor(file: string, line = 0): TextEditor {
+  const range = new Range(line, 0, line, 1);
+  return {
+    document: {
+      uri: Uri.file(file),
+      version: 1,
+      isDirty: false,
+      isClosed: false,
+      lineCount: 1,
+      lineAt: () => ({ text: "x", range })
+    },
+    selection: { active: new Position(line, 0) },
+    visibleRanges: [range],
+    setDecorations() {}
+  } as unknown as TextEditor;
+}
+
+function recordingEditor(file: string, visibleLines: number[], lineCount = 20) {
+  const current = new Map<
+    unknown,
+    readonly { range?: Range; renderOptions?: unknown }[]
+  >();
+  const calls: Array<{
+    decoration: unknown;
+    ranges: readonly { range?: Range; renderOptions?: unknown }[];
+  }> = [];
+  const target = {
+    document: {
+      uri: Uri.file(file),
+      version: 1,
+      isDirty: false,
+      isClosed: false,
+      lineCount,
+      lineAt: (line: number) => ({
+        text: "x",
+        range: new Range(line, 0, line, 1)
+      })
+    },
+    selection: { active: new Position(0, 0) },
+    visibleRanges: visibleLines.map(line => new Range(line, 0, line, 1)),
+    setDecorations: (
+      decoration: unknown,
+      ranges: readonly { range?: Range; renderOptions?: unknown }[]
+    ) => {
+      current.set(decoration, ranges);
+      calls.push({ decoration, ranges });
+    }
+  } as unknown as TextEditor;
+  return { editor: target, current, calls };
 }
 
 suite("Blame interaction", () => {
@@ -58,6 +113,7 @@ suite("Blame interaction", () => {
     const rendered: Array<[number, string | undefined]> = [];
     (session as any).decorations = {
       clearActive() {},
+      clearFileBlame() {},
       renderGutter() {},
       dispose() {},
       renderActive: (target: TextEditor, _blame: unknown, message?: string) => {
@@ -104,6 +160,7 @@ suite("Blame interaction", () => {
     );
     (session as any).decorations = {
       clearActive() {},
+      clearFileBlame() {},
       renderActive() {},
       renderGutter() {},
       dispose() {}
@@ -124,14 +181,118 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("keeps placeholders for edited and new lines in the file blame column", () => {
+    const {
+      editor: target,
+      current,
+      calls
+    } = recordingEditor("/blame/column.txt", [0], 3);
+    const decorations = new BlameDecorations();
+    try {
+      const lines: SvnBlameLine[] = [
+        { line: 1, revision: "1" },
+        { line: 3, revision: "1" }
+      ];
+      decorations.renderFileBlame(target, lines, true);
+
+      const nonEmpty = [...current.values()].filter(
+        ranges => ranges.length > 0
+      );
+      assert.equal(nonEmpty.length, 2);
+      const lineNumbers = (
+        ranges: readonly { range?: Range; renderOptions?: unknown }[]
+      ) =>
+        ranges.map(item =>
+          item instanceof Range ? item.start.line : item.range!.start.line
+        );
+      assert.deepStrictEqual(
+        [...new Set(nonEmpty.flatMap(lineNumbers))].sort((a, b) => a - b),
+        [0, 1, 2]
+      );
+      const leader = nonEmpty.find(ranges => ranges[0].renderOptions);
+      assert.ok(leader);
+      assert.deepStrictEqual(
+        leader.map(item => item.range!.start.line),
+        [0, 2]
+      );
+      const last = calls[calls.length - 1];
+      assert.equal(last.ranges.length, 1);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("tracks gutter revisions per editor", () => {
+    const first = recordingEditor("/blame/shared.txt", [0]);
+    const second = recordingEditor("/blame/shared.txt", [0]);
+    const decorations = new BlameDecorations();
+    try {
+      const lines: SvnBlameLine[] = [
+        { line: 1, revision: "1" },
+        { line: 2, revision: "2" }
+      ];
+      decorations.renderGutter(first.editor, lines, new Map());
+      decorations.renderGutter(second.editor, lines, new Map());
+
+      (second.editor as any).visibleRanges = [new Range(2, 0, 2, 1)];
+      decorations.renderGutter(
+        second.editor,
+        [{ line: 3, revision: "3" }],
+        new Map()
+      );
+
+      (first.editor as any).visibleRanges = [new Range(3, 0, 3, 1)];
+      decorations.renderGutter(
+        first.editor,
+        [{ line: 4, revision: "4" }],
+        new Map()
+      );
+
+      const nonEmpty = [...first.current.values()].filter(
+        ranges => ranges.length > 0
+      );
+      assert.equal(nonEmpty.length, 1);
+      assert.equal(nonEmpty[0].length, 1);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("skips viewport file blame rendering without visible ranges", () => {
+    const session = new BlameSession({} as Repository, [], true);
+    (session as any).uniqueRevisionCount = 2001;
+    const target = recordingEditor("/blame/empty-viewport.txt", [], 10001);
+    let renders = 0;
+    (session as any).decorations = {
+      renderFileBlame() {
+        renders++;
+      },
+      clearFileBlame() {},
+      renderGutter() {},
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.renderFileBlame(target.editor);
+      assert.equal(renders, 0);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
     const closed = new EventEmitter<Repository>();
     const listeners = new Map<string, (event: any) => void>();
+    const commandHandlers = new Map<string, (...args: any[]) => unknown>();
+    const informationMessages: string[] = [];
     let controller: BlameController;
     let active: TextEditor | undefined;
-    let lookup: (uri: Uri) => Promise<Repository | undefined>;
+    let lookup: (
+      uri: Uri
+    ) => ReturnType<SourceControlManager["getRepositoryFromUri"]>;
 
     function stub(object: any, key: string, value: unknown) {
       const original = object[key];
@@ -143,8 +304,17 @@ suite("Blame interaction", () => {
 
     setup(() => {
       active = undefined;
-      lookup = async () => undefined;
-      stub(commands, "registerCommand", () => new Disposable(() => {}));
+      lookup = async () => null;
+      commandHandlers.clear();
+      informationMessages.length = 0;
+      stub(
+        commands,
+        "registerCommand",
+        (name: string, handler: (...args: any[]) => unknown) => {
+          commandHandlers.set(name, handler);
+          return new Disposable(() => commandHandlers.delete(name));
+        }
+      );
       const descriptor = Object.getOwnPropertyDescriptor(
         window,
         "activeTextEditor"
@@ -159,6 +329,10 @@ suite("Blame interaction", () => {
       stub(workspace, "getConfiguration", () => ({
         get: (key: string) => key === "blame.auto"
       }));
+      stub(window, "showInformationMessage", (message: string) => {
+        informationMessages.push(message);
+        return Promise.resolve(undefined);
+      });
       for (const [object, keys] of [
         [
           window,
@@ -215,6 +389,7 @@ suite("Blame interaction", () => {
           return pending;
         },
         initialStatusSettled: status.promise,
+        getResourceFromFile: () => undefined,
         blame: async () => {
           calls++;
           return [];
@@ -222,7 +397,7 @@ suite("Blame interaction", () => {
       } as unknown as Repository;
       lookup = async () => {
         lookups++;
-        return pending ? repository : undefined;
+        return pending ? { repository } : null;
       };
       active = editor("/blame/unversioned.txt");
       opened.fire(repository);
@@ -240,12 +415,13 @@ suite("Blame interaction", () => {
     test("restarts auto-blame for the active file after repository reopen", async () => {
       let calls = 0;
       const repository = {
+        getResourceFromFile: () => undefined,
         blame: async () => {
           calls++;
           return [];
         }
       } as unknown as Repository;
-      lookup = async () => repository;
+      lookup = async () => ({ repository });
       active = editor("/blame/versioned.txt");
       opened.fire(repository);
       await new Promise(resolve => setImmediate(resolve));
@@ -256,12 +432,185 @@ suite("Blame interaction", () => {
       assert.equal(calls, 2);
     });
 
-    test("debounces each editor and cancels pending work on close and disposal", async () => {
+    test("does not blame files scheduled for addition", async () => {
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({
+        repository,
+        resource: { type: Status.ADDED } as any
+      });
+      const target = fullEditor("/blame/added.txt");
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+
+      assert.equal(blameCalls, 0);
+      assert.equal(
+        (controller as any).sessions.has(target.document.uri.fsPath),
+        false
+      );
+      assert.equal(informationMessages.length, 1);
+      assert.match(informationMessages[0], /Commit the file first/);
+    });
+
+    test("still blames modified files with a known resource", async () => {
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({
+        repository,
+        resource: { type: Status.MODIFIED } as any
+      });
+      active = fullEditor("/blame/modified.txt");
+
+      await (commandHandlers.get("svn.blame.show") as () => Promise<void>)();
+
+      assert.equal(blameCalls, 1);
+      assert.equal(
+        (controller as any).sessions.has(active.document.uri.fsPath),
+        true
+      );
+    });
+
+    test("waits for initial status before checking an added file", async () => {
+      const status = deferred<void>();
+      let pending = true;
+      let settled = false;
+      let blameCalls = 0;
+      const repository = {
+        get isInitialStatusPending() {
+          return pending;
+        },
+        initialStatusSettled: status.promise,
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [];
+        }
+      } as unknown as Repository;
+      lookup = async () =>
+        pending || !settled
+          ? { repository }
+          : { repository, resource: { type: Status.ADDED } as any };
+      const target = fullEditor("/blame/added-pending.txt");
+      active = target;
+
+      const command = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(blameCalls, 0);
+      assert.equal(
+        (controller as any).pendingBlame.has(target.document.uri.fsPath),
+        true
+      );
+
+      pending = false;
+      settled = true;
+      status.resolve();
+      await command;
+
+      assert.equal(blameCalls, 0);
+      assert.equal(
+        (controller as any).sessions.has(target.document.uri.fsPath),
+        false
+      );
+      assert.equal(informationMessages.length, 1);
+      assert.match(informationMessages[0], /Commit the file first/);
+    });
+
+    test("applies a file blame toggle requested while blame is pending", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      let calls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          calls++;
+          return blame.promise;
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      const target = fullEditor("/blame/pending-file.txt");
+      const file = target.document.uri.fsPath;
+      active = target;
+
+      const show = (
+        commandHandlers.get("svn.blame.show") as () => Promise<void>
+      )();
+      const toggle = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      blame.resolve([{ line: 1, revision: "-" }]);
+      await Promise.all([show, toggle]);
+
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(calls, 1);
+      assert.equal(session.isFileBlameEnabled(), true);
+    });
+
+    test("preserves the file blame column when auto blame restarts on save", async () => {
+      const target = fullEditor("/blame/save.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+      assert.equal(first.isFileBlameEnabled(), true);
+
+      listeners.get("onDidSaveTextDocument")!(target.document);
+      for (let i = 0; i < 20; i++) {
+        const current = (controller as any).sessions.get(file);
+        if (current && current !== first && blameCalls >= 2) break;
+        await new Promise(resolve => setImmediate(resolve));
+      }
+
+      const second = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(second);
+      assert.notStrictEqual(second, first);
+      assert.equal(blameCalls, 2);
+      assert.equal(second.isFileBlameEnabled(), true);
+    });
+
+    test("updates file blame immediately and debounces gutter and selection", async () => {
       const targets = [editor("/blame/one.txt"), editor("/blame/two.txt")];
-      const counts = targets.map(() => ({ render: 0, select: 0 }));
+      const counts = targets.map(() => ({
+        fileBlame: 0,
+        gutter: 0,
+        select: 0
+      }));
       targets.forEach((target, i) =>
         (controller as any).sessions.set(target.document.uri.fsPath, {
-          render: () => counts[i].render++,
+          renderFileBlame: () => counts[i].fileBlame++,
+          renderGutter: () => counts[i].gutter++,
           select: () => counts[i].select++,
           dispose() {}
         })
@@ -278,18 +627,26 @@ suite("Blame interaction", () => {
           }
       };
       fire();
+      assert.deepStrictEqual(counts, [
+        { fileBlame: 3, gutter: 0, select: 0 },
+        { fileBlame: 3, gutter: 0, select: 0 }
+      ]);
       await new Promise(resolve => setTimeout(resolve, 110));
       assert.deepStrictEqual(counts, [
-        { render: 1, select: 1 },
-        { render: 1, select: 1 }
+        { fileBlame: 3, gutter: 1, select: 1 },
+        { fileBlame: 3, gutter: 1, select: 1 }
       ]);
       fire();
+      assert.deepStrictEqual(counts, [
+        { fileBlame: 6, gutter: 1, select: 1 },
+        { fileBlame: 6, gutter: 1, select: 1 }
+      ]);
       listeners.get("onDidCloseTextDocument")!(targets[0].document);
       controller.dispose();
       await new Promise(resolve => setTimeout(resolve, 110));
       assert.deepStrictEqual(counts, [
-        { render: 1, select: 1 },
-        { render: 1, select: 1 }
+        { fileBlame: 6, gutter: 1, select: 1 },
+        { fileBlame: 6, gutter: 1, select: 1 }
       ]);
     });
   });

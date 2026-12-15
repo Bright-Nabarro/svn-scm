@@ -21,6 +21,8 @@ large working copies and multi-root workspaces.
 - Repository, file, and branch history, including cancellable text-log search.
 - Incoming-change inspection, selective update, changelists, externals, and
   nested working-copy support.
+- Per-line SVN blame with an inline current-line annotation and an optional
+  left-side file blame column.
 - Quick diffs, gutter decorations, status bar actions, patches, branching,
   switching, cleanup, revert, and commit workflows.
 
@@ -150,8 +152,6 @@ validation, and settings that require a refresh or reload.
 
 - The extension requires an existing local SVN installation; it does not bundle
   an SVN client.
-- Blame annotations are not included. Use a dedicated extension such as
-  [blamer-vs](https://marketplace.visualstudio.com/items?itemName=beaugust.blamer-vs).
 - GitHub-installed VSIX files do not update automatically through Marketplace.
 
 ## Feedback and contributing
