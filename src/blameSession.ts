@@ -106,7 +106,10 @@ export class BlameSession implements Disposable {
   }
 
   public renderGutter(editor: TextEditor): void {
-    if (this.disposed || editor.document.isClosed) return;
+    if (this.disposed || this.fileBlameEnabled || editor.document.isClosed) {
+      return;
+    }
+
     this.decorations.renderGutter(editor, this.lines, this.logs);
   }
 
@@ -120,9 +123,11 @@ export class BlameSession implements Disposable {
     this.fileBlameEnabled = enabled;
     this.fileBlameRendered = new WeakMap();
     if (enabled) {
+      this.decorations.clearGutter();
       this.renderFileBlame(editor);
     } else {
       this.decorations.clearFileBlame();
+      this.renderGutter(editor);
     }
   }
 

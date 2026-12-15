@@ -253,7 +253,7 @@ export class BlameDecorations implements Disposable {
     this.clearFileBlame();
   }
 
-  private clearGutter(): void {
+  public clearGutter(): void {
     for (const decoration of this.gutter.values()) decoration.dispose();
     this.gutter.clear();
     this.activeGutterRevisions = new WeakMap();

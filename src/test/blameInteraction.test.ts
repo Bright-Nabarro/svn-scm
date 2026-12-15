@@ -281,6 +281,56 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("skips gutter rendering while file blame is enabled and restores it when disabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "7" }],
+      true
+    );
+    const target = recordingEditor("/blame/file-blame-no-gutter.txt", [0], 1);
+    const events: string[] = [];
+    (session as any).decorations = {
+      renderFileBlame() {
+        events.push("renderFileBlame");
+      },
+      clearFileBlame() {
+        events.push("clearFileBlame");
+      },
+      renderGutter() {
+        events.push("renderGutter");
+      },
+      clearGutter() {
+        events.push("clearGutter");
+      },
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.render(target.editor);
+      session.renderGutter(target.editor);
+      assert.deepStrictEqual(events, ["renderFileBlame"]);
+
+      session.setFileBlameEnabled(target.editor, false);
+      assert.deepStrictEqual(events, [
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter"
+      ]);
+
+      session.setFileBlameEnabled(target.editor, true);
+      assert.deepStrictEqual(events, [
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter",
+        "clearGutter",
+        "renderFileBlame"
+      ]);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
