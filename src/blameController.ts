@@ -15,6 +15,7 @@ import {
   SourceControlManager
 } from "./source_control_manager";
 import { SvnCancellationError } from "./svnProcess";
+import { canBlameStatus } from "./blameEligibility";
 import { Status } from "./common/types";
 
 interface PendingBlame {
@@ -369,7 +370,7 @@ export class BlameController implements Disposable {
     }
 
     const resource = resolution.resource;
-    if (!resource || BlameController.canBlameStatus(resource.type)) {
+    if (!resource || canBlameStatus(resource.type)) {
       return true;
     }
 
@@ -381,19 +382,6 @@ export class BlameController implements Disposable {
       );
     }
     return false;
-  }
-
-  static canBlameStatus(status: string | null): boolean {
-    if (status === null || status === undefined) {
-      return false;
-    }
-
-    return (
-      status !== Status.ADDED &&
-      status !== Status.UNVERSIONED &&
-      status !== Status.IGNORED &&
-      status !== Status.REPLACED
-    );
   }
 
   private clear(file: string): void {
