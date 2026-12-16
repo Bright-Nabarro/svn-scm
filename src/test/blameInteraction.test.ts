@@ -11,6 +11,7 @@ import {
   workspace
 } from "vscode";
 import { BlameController } from "../blameController";
+import { BLAME_AUTHOR_PALETTE } from "../blameAuthorColors";
 import { BlameDecorations } from "../blameDecorations";
 import { BlameSession } from "../blameSession";
 import { SvnBlameLine } from "../parser/blameParser";
@@ -92,6 +93,42 @@ function recordingEditor(file: string, visibleLines: number[], lineCount = 20) {
 
 suite("Blame interaction", () => {
   suiteSetup(activeExtension);
+
+  test("builds author colors during session initialization", () => {
+    const session = new BlameSession({} as Repository, [
+      {
+        line: 1,
+        revision: "1",
+        author: "alice",
+        date: "2025-01-01T00:00:00Z"
+      },
+      {
+        line: 2,
+        revision: "2",
+        author: "bob",
+        date: "2025-01-02T00:00:00Z"
+      },
+      {
+        line: 3,
+        revision: "3",
+        author: "alice",
+        date: "2025-01-03T00:00:00Z"
+      }
+    ]);
+
+    try {
+      assert.deepStrictEqual(
+        [...session.getAuthorColors()],
+        [
+          ["alice", BLAME_AUTHOR_PALETTE[0]],
+          ["bob", BLAME_AUTHOR_PALETTE[1]]
+        ]
+      );
+      assert.strictEqual((session as any).uniqueRevisionCount, 3);
+    } finally {
+      session.dispose();
+    }
+  });
 
   test("shares a pending revision lookup and decorates the latest selection", async () => {
     const log = deferred<ISvnLogEntry | undefined>();
@@ -264,7 +301,9 @@ suite("Blame interaction", () => {
 
   test("skips viewport file blame rendering without visible ranges", () => {
     const session = new BlameSession({} as Repository, [], true, false);
-    (session as any).uniqueRevisionCount = 2001;
+    (session as any).revisions = new Set(
+      Array.from({ length: 2001 }, (_, index) => String(index))
+    );
     const target = recordingEditor("/blame/empty-viewport.txt", [], 10001);
     let renders = 0;
     (session as any).decorations = {

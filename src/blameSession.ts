@@ -7,6 +7,7 @@ import {
   TextDocumentChangeEvent,
   TextEditor
 } from "vscode";
+import { addBlameAuthorColor, BlameAuthorColorMap } from "./blameAuthorColors";
 import { BlameDecorations, fileBlameHoverMarkdown } from "./blameDecorations";
 import {
   fileBlameViewportRange,
@@ -23,12 +24,13 @@ import { ISvnLogEntry } from "./common/types";
 
 export class BlameSession implements Disposable {
   private readonly logs = new Map<string, string>();
+  private readonly authorColors: Map<string, string>;
   private readonly decorations = new BlameDecorations();
   private fileBlameRendered = new WeakMap<
     TextEditor,
     FileBlameViewportRange | undefined
   >();
-  private uniqueRevisionCount = 0;
+  private revisions = new Set<string>();
   private readonly fileBlameTimers = new Map<
     TextEditor,
     ReturnType<typeof setTimeout>
@@ -47,7 +49,15 @@ export class BlameSession implements Disposable {
     private fileBlameEnabled = false,
     private blameEnabled = false
   ) {
-    this.uniqueRevisionCount = new Set(lines.map(line => line.revision)).size;
+    this.authorColors = new Map<string, string>();
+    for (const line of lines) {
+      this.revisions.add(line.revision);
+      addBlameAuthorColor(this.authorColors, line.author);
+    }
+  }
+
+  public get uniqueRevisionCount(): number {
+    return this.revisions.size;
   }
 
   public render(editor: TextEditor): void {
@@ -163,6 +173,10 @@ export class BlameSession implements Disposable {
 
   public isFileBlameEnabled(): boolean {
     return this.fileBlameEnabled;
+  }
+
+  public getAuthorColors(): BlameAuthorColorMap {
+    return this.authorColors;
   }
 
   public getFileBlameHover(
@@ -286,9 +300,7 @@ export class BlameSession implements Disposable {
       }))
     );
 
-    this.uniqueRevisionCount = new Set(
-      this.lines.map(line => line.revision)
-    ).size;
+    this.revisions = new Set(this.lines.map(line => line.revision));
     this.fileBlameRendered = new WeakMap();
     if (editors.length) {
       for (const editor of editors) {
