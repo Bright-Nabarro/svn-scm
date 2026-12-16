@@ -1,16 +1,16 @@
 import { SvnBlameLine } from "./parser/blameParser";
 
 export const BLAME_AUTHOR_PALETTE = [
-  "#3D7EFF",
-  "#FF9F40",
-  "#1AB394",
-  "#E91E63",
-  "#9C27B0",
-  "#8B5A2B",
-  "#FF6B9D",
-  "#7B7B7B",
-  "#FFC107",
-  "#26A69A"
+  "#7AB8FF",
+  "#FFC078",
+  "#5FD6C4",
+  "#FF8FA3",
+  "#B79CFF",
+  "#D6A77A",
+  "#FF9EC4",
+  "#B8B8B8",
+  "#FFD966",
+  "#7ED9A5"
 ] as const;
 
 export type BlameAuthorColorMap = ReadonlyMap<string, string>;

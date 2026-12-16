@@ -9,6 +9,7 @@ import {
   window,
   workspace
 } from "vscode";
+import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
   buildFileBlameRangeEntries,
   fileBlameViewportRange,
@@ -18,6 +19,28 @@ import {
 import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
+export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
+export const FILE_BLAME_AUTHOR_BAR_OPACITY = 0.6;
+
+function colorChannels(color: string): [number, number, number] | undefined {
+  const match = /^#([0-9a-f]{6})$/i.exec(color);
+  if (!match) {
+    return undefined;
+  }
+  const value = parseInt(match[1], 16);
+  return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
+}
+
+function gutterIconForColor(color: string): Uri | undefined {
+  const channels = colorChannels(color);
+  if (!channels) {
+    return undefined;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><rect fill="rgb(${channels.join(
+    ","
+  )})" fill-opacity="${FILE_BLAME_AUTHOR_BAR_OPACITY}" x="8" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="18"/></svg>`;
+  return Uri.parse(`data:image/svg+xml,${encodeURIComponent(svg)}`);
+}
 
 function iconForRevision(revision: string): Uri {
   let hash = 0;
@@ -66,6 +89,8 @@ export function fileBlameHoverMarkdown(
 export class BlameDecorations implements Disposable {
   private readonly gutter = new Map<string, TextEditorDecorationType>();
   private activeGutterRevisions = new WeakMap<TextEditor, Set<string>>();
+  private readonly authorGutter = new Map<string, TextEditorDecorationType>();
+  private activeAuthorGutterColors = new WeakMap<TextEditor, Set<string>>();
   private active?: TextEditorDecorationType;
   private fileBlameLeader?: TextEditorDecorationType;
   private fileBlameCompact?: TextEditorDecorationType;
@@ -190,6 +215,59 @@ export class BlameDecorations implements Disposable {
     editor.setDecorations(this.fileBlameCompact!, followers);
   }
 
+  public renderAuthorColorGutter(
+    editor: TextEditor,
+    lines: readonly SvnBlameLine[],
+    authorColors?: BlameAuthorColorMap
+  ): void {
+    if (editor.document.isClosed) return;
+
+    const byColor = new Map<string, number[]>();
+    for (const line of lines) {
+      const zeroBased = line.line - 1;
+      const visible =
+        editor.visibleRanges.length === 0 ||
+        editor.visibleRanges.some(
+          range =>
+            zeroBased >= Math.max(0, range.start.line - VIEWPORT_BUFFER) &&
+            zeroBased <= range.end.line + VIEWPORT_BUFFER
+        );
+      if (!visible) continue;
+      const color = line.author ? authorColors?.get(line.author) : undefined;
+      if (!color) continue;
+      const colorLines = byColor.get(color) ?? [];
+      colorLines.push(line.line);
+      byColor.set(color, colorLines);
+    }
+
+    for (const [color, lines] of byColor) {
+      let decoration = this.authorGutter.get(color);
+      if (!decoration) {
+        const icon = gutterIconForColor(color);
+        if (!icon) continue;
+        decoration = window.createTextEditorDecorationType({
+          gutterIconPath: icon,
+          gutterIconSize: "contain"
+        });
+        this.authorGutter.set(color, decoration);
+      }
+      editor.setDecorations(
+        decoration,
+        lines.map(line => new Range(line - 1, 0, line - 1, 0))
+      );
+    }
+
+    const active = this.activeAuthorGutterColors.get(editor);
+    if (active) {
+      for (const color of active) {
+        if (byColor.has(color)) continue;
+        const decoration = this.authorGutter.get(color);
+        if (decoration) editor.setDecorations(decoration, []);
+      }
+    }
+    this.activeAuthorGutterColors.set(editor, new Set(byColor.keys()));
+  }
+
   private ensureFileBlameTypes(): void {
     if (this.fileBlameLeader) {
       return;
@@ -213,6 +291,12 @@ export class BlameDecorations implements Disposable {
     this.fileBlameCompact?.dispose();
     this.fileBlameLeader = undefined;
     this.fileBlameCompact = undefined;
+  }
+
+  public clearAuthorGutter(): void {
+    for (const decoration of this.authorGutter.values()) decoration.dispose();
+    this.authorGutter.clear();
+    this.activeAuthorGutterColors = new WeakMap();
   }
 
   public renderActive(
@@ -251,6 +335,7 @@ export class BlameDecorations implements Disposable {
     this.clearActive();
     this.clearGutter();
     this.clearFileBlame();
+    this.clearAuthorGutter();
   }
 
   public clearGutter(): void {

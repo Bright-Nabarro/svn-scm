@@ -12,7 +12,10 @@ import {
 } from "vscode";
 import { BlameController } from "../blameController";
 import { BLAME_AUTHOR_PALETTE } from "../blameAuthorColors";
-import { BlameDecorations } from "../blameDecorations";
+import {
+  BlameDecorations,
+  FILE_BLAME_AUTHOR_BAR_WIDTH_PX
+} from "../blameDecorations";
 import { BlameSession } from "../blameSession";
 import { SvnBlameLine } from "../parser/blameParser";
 import { Repository } from "../repository";
@@ -260,6 +263,92 @@ suite("Blame interaction", () => {
       assert.equal(last.ranges.length, 1);
     } finally {
       decorations.dispose();
+    }
+  });
+
+  test("renders author color bars in a separate gutter", () => {
+    const definitions: Array<{
+      before?: { width?: string; textDecoration?: string };
+      gutterIconPath?: Uri;
+      gutterIconSize?: string;
+    }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(
+        options as {
+          before?: { width?: string; textDecoration?: string };
+          gutterIconPath?: Uri;
+          gutterIconSize?: string;
+        }
+      );
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/gutter-colors.txt", [0, 1], 2);
+    try {
+      decorations.renderAuthorColorGutter(
+        target.editor,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "2", author: "bob" }
+        ],
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const gutterTypes = definitions.filter(
+        definition => definition.gutterIconPath
+      );
+      assert.equal(gutterTypes.length, 2);
+      const icons = gutterTypes.map(definition =>
+        decodeURIComponent(definition.gutterIconPath!.toString())
+      );
+      for (const icon of icons) {
+        assert.match(icon, /<rect /);
+        assert.doesNotMatch(icon, /<circle /);
+        assert.match(icon, /fill-opacity="0\.6"/);
+        assert.match(
+          icon,
+          new RegExp(`width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}"`)
+        );
+      }
+      assert.ok(icons.some(icon => icon.includes("rgb(17,34,51)")));
+      assert.ok(icons.some(icon => icon.includes("rgb(68,85,102)")));
+      assert.ok(
+        gutterTypes.every(definition => definition.gutterIconSize === "contain")
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("keeps the original revision circles in the blame gutter", () => {
+    const definitions: Array<{ gutterIconPath?: Uri }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(options as { gutterIconPath?: Uri });
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/original-gutter.txt", [0], 1);
+    try {
+      decorations.renderGutter(
+        target.editor,
+        [{ line: 1, revision: "1" }],
+        new Map()
+      );
+      assert.equal(definitions.length, 1);
+      const icon = decodeURIComponent(
+        definitions[0].gutterIconPath?.toString() ?? ""
+      );
+      assert.match(icon, /<circle /);
+      assert.doesNotMatch(icon, /<rect /);
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
     }
   });
 
