@@ -2,7 +2,7 @@ import { BlameAuthorColorMap } from "./blameAuthorColors";
 import { SvnBlameLine } from "./parser/blameParser";
 
 /** Width of the left-side file blame column, in editor character units. */
-export const FILE_BLAME_COLUMN_WIDTH = "48ch";
+export const FILE_BLAME_COLUMN_WIDTH = "26ch";
 
 /** Files at or below this line count are rendered in full. */
 export const FILE_BLAME_FULL_RENDER_LINE_LIMIT = 10000;
@@ -24,9 +24,8 @@ export interface FileBlameViewportRange {
 }
 
 /** Author names are truncated and padded to this width for alignment. */
-export const FILE_BLAME_AUTHOR_MAX = 24;
+export const FILE_BLAME_AUTHOR_MAX = 15;
 
-const FILE_BLAME_MISSING_DATE = "----------";
 const FILE_BLAME_PLACEHOLDER = "\u00a0";
 
 export interface FileBlameEntry {
@@ -67,10 +66,9 @@ export function fileBlameText(line: SvnBlameLine): string {
   const author = (
     line.author ? truncate(line.author, FILE_BLAME_AUTHOR_MAX) : "unknown"
   ).padEnd(FILE_BLAME_AUTHOR_MAX, FILE_BLAME_PLACEHOLDER);
-  const date = formatBlameDate(line.date) || FILE_BLAME_MISSING_DATE;
   const revision = revisionLabel(line.revision);
 
-  return `${author} · ${date} · ${revision}`;
+  return `${author} ${revision}`;
 }
 
 /**

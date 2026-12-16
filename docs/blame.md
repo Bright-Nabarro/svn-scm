@@ -13,16 +13,16 @@ When blame is active, the editor gutter groups lines by revision. The active lin
 
 ## File blame
 
-The file blame column shows `author · date · revision` for each line. The date
-uses `yyyy/mm/dd`. Author names are truncated and padded to a fixed width so the
-date and revision start in the same column. It reuses the existing blame result,
+The file blame column shows the author and revision for each line. Author names
+are truncated and padded to a fixed width so revisions start in the same column.
+It reuses the existing blame result,
 so enabling it does not issue another SVN command. Consecutive lines from the
 same revision are compacted into one label. A file is rendered in full unless it
 exceeds both 10,000 lines and 2,000 unique revisions; those files render the
 visible range plus at least 500 lines of padding. Edits refresh the column after
 a short pause. Edited or newly inserted lines keep a blank placeholder so the
 code column stays aligned. The column is preserved when auto-blame reloads the
-file after saving. The column is 48 editor characters wide. Hovering the column
+file after saving. The column is 26 editor characters wide. Hovering the column
 shows the author, full date, revision, and the commit message when it has already
 been loaded for the selected revision.
 

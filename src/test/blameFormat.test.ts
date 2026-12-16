@@ -5,6 +5,7 @@ import {
   fileBlameVisibleRange,
   fileBlameText,
   fileBlameViewportRange,
+  FILE_BLAME_AUTHOR_MAX,
   formatBlameDate,
   revisionLabel,
   shouldRefreshFileBlameViewport,
@@ -24,25 +25,39 @@ suite("file blame formatting", () => {
     assert.strictEqual(formatBlameDate("not-a-date"), "");
   });
 
-  test("aligns author, date, and revision", () => {
+  test("aligns author and revision", () => {
     const text = fileBlameText({
       line: 1,
       revision: "42",
       author: "alice",
       date: "2025-01-01T00:00:00Z"
     });
-    const [author, date, revision] = text.split(" · ");
+    const author = text.slice(0, FILE_BLAME_AUTHOR_MAX);
+    const revision = text.slice(FILE_BLAME_AUTHOR_MAX).trimStart();
 
-    assert.strictEqual(author.length, 24);
+    assert.strictEqual(author.length, FILE_BLAME_AUTHOR_MAX);
     assert.strictEqual(author.trimEnd(), "alice");
-    assert.strictEqual(date, "2025/01/01");
     assert.strictEqual(revision, "r42");
   });
 
-  test("uses a fixed-width placeholder for missing dates", () => {
-    const text = fileBlameText({ line: 1, revision: "-", author: "alice" });
+  test("omits dates from file blame text", () => {
+    const withDate = fileBlameText({
+      line: 1,
+      revision: "1",
+      author: "alice",
+      date: "2025-01-01T00:00:00Z"
+    });
+    const withoutDate = fileBlameText({
+      line: 1,
+      revision: "1",
+      author: "alice"
+    });
 
-    assert.strictEqual(text, `${"alice".padEnd(24, " ")} · ---------- · local`);
+    assert.strictEqual(withDate, withoutDate);
+    assert.strictEqual(
+      withDate,
+      `${"alice".padEnd(FILE_BLAME_AUTHOR_MAX, "\u00a0")} r1`
+    );
   });
 
   test("truncates long author names", () => {
@@ -51,10 +66,10 @@ suite("file blame formatting", () => {
       revision: "1",
       author: "abcdefghijklmnopqrstuvwxyz"
     });
-    const author = text.split(" · ")[0];
+    const author = text.slice(0, FILE_BLAME_AUTHOR_MAX);
 
-    assert.strictEqual(author.length, 24);
-    assert.strictEqual(author, "abcdefghijklmnopqrstuvw…");
+    assert.strictEqual(author.length, FILE_BLAME_AUTHOR_MAX);
+    assert.strictEqual(author, "abcdefghijklmn…");
   });
 
   test("compacts consecutive lines from the same revision", () => {
