@@ -136,8 +136,10 @@ export class BlameSession implements Disposable {
       this.decorations.clearFileBlame();
       if (this.blameEnabled) {
         this.renderGutter(editor);
-        void this.select(editor);
       }
+    }
+    if (this.blameEnabled || this.fileBlameEnabled) {
+      void this.select(editor);
     }
   }
 
@@ -149,6 +151,8 @@ export class BlameSession implements Disposable {
       this.decorations.clearGutter();
     } else if (!this.fileBlameEnabled) {
       this.renderGutter(editor);
+    }
+    if (this.blameEnabled || this.fileBlameEnabled) {
       void this.select(editor);
     }
   }
@@ -208,7 +212,7 @@ export class BlameSession implements Disposable {
 
     const renderActive = () => {
       if (!isCurrent()) return;
-      if (!this.blameEnabled || this.fileBlameEnabled) return;
+      if (!this.blameEnabled && !this.fileBlameEnabled) return;
       this.decorations.renderActive(
         editor,
         blame,

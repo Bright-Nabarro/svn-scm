@@ -350,6 +350,75 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("refreshes selection while either blame mode is enabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-" }],
+      false,
+      false
+    );
+    const target = recordingEditor("/blame/selection.txt", [0], 1);
+    let selections = 0;
+    (session as any).decorations = {
+      renderFileBlame() {},
+      clearFileBlame() {},
+      renderGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+    (session as any).select = async () => {
+      selections++;
+    };
+    try {
+      session.setBlameEnabled(target.editor, true);
+      assert.equal(selections, 1);
+
+      session.setFileBlameEnabled(target.editor, true);
+      assert.equal(selections, 2);
+
+      session.setBlameEnabled(target.editor, false);
+      assert.equal(selections, 3);
+
+      session.setFileBlameEnabled(target.editor, false);
+      assert.equal(selections, 3);
+
+      session.setFileBlameEnabled(target.editor, true);
+      assert.equal(selections, 4);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("renders the selected line annotation while file blame is enabled", async () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/file-selection.txt", [0], 1);
+    let activeRenders = 0;
+    (session as any).decorations = {
+      renderFileBlame() {},
+      clearFileBlame() {},
+      renderGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderActive() {
+        activeRenders++;
+      },
+      dispose() {}
+    };
+    try {
+      await session.select(target.editor);
+      assert.equal(activeRenders, 1);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
