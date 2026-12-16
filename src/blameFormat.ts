@@ -1,3 +1,4 @@
+import { BlameAuthorColorMap } from "./blameAuthorColors";
 import { SvnBlameLine } from "./parser/blameParser";
 
 /** Width of the left-side file blame column, in editor character units. */
@@ -33,6 +34,7 @@ export interface FileBlameEntry {
   text: string;
   /** True for the first line of a consecutive revision block. */
   leader: boolean;
+  authorColor?: string;
 }
 
 export function revisionLabel(revision: string): string {
@@ -77,7 +79,8 @@ export function fileBlameText(line: SvnBlameLine): string {
  */
 export function buildFileBlameEntries(
   lines: readonly SvnBlameLine[],
-  compact = true
+  compact = true,
+  authorColors?: BlameAuthorColorMap
 ): FileBlameEntry[] {
   const entries: FileBlameEntry[] = [];
   let previousRevision: string | undefined;
@@ -87,11 +90,18 @@ export function buildFileBlameEntries(
       compact && previousRevision === line.revision
         ? FILE_BLAME_PLACEHOLDER
         : fileBlameText(line);
-    entries.push({
+    const entry: FileBlameEntry = {
       line: line.line,
       text,
       leader: !(compact && previousRevision === line.revision)
-    });
+    };
+    const authorColor = line.author
+      ? authorColors?.get(line.author)
+      : undefined;
+    if (authorColor !== undefined) {
+      entry.authorColor = authorColor;
+    }
+    entries.push(entry);
     previousRevision = line.revision;
   }
 
@@ -106,7 +116,8 @@ export function buildFileBlameEntries(
 export function buildFileBlameRangeEntries(
   lines: readonly SvnBlameLine[],
   from: number,
-  to: number
+  to: number,
+  authorColors?: BlameAuthorColorMap
 ): FileBlameEntry[] {
   if (to < from) {
     return [];
@@ -134,11 +145,18 @@ export function buildFileBlameRangeEntries(
     }
 
     const leader = previousRevision !== blame.revision;
-    entries.push({
+    const entry: FileBlameEntry = {
       line: zeroBased + 1,
       text: leader ? fileBlameText(blame) : FILE_BLAME_PLACEHOLDER,
       leader
-    });
+    };
+    const authorColor = blame.author
+      ? authorColors?.get(blame.author)
+      : undefined;
+    if (authorColor !== undefined) {
+      entry.authorColor = authorColor;
+    }
+    entries.push(entry);
     previousRevision = blame.revision;
   }
 

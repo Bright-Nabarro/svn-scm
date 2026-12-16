@@ -100,6 +100,33 @@ suite("file blame formatting", () => {
     );
   });
 
+  test("carries author colors on leader and compact entries", () => {
+    const authorColors = new Map([
+      ["alice", "#alice"],
+      ["bob", "#bob"]
+    ]);
+    const entries = buildFileBlameEntries(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "1", author: "alice" },
+        { line: 3, revision: "2", author: "bob" },
+        { line: 4, revision: "3" }
+      ],
+      true,
+      authorColors
+    );
+
+    assert.deepStrictEqual(
+      entries.map(entry => [entry.line, entry.leader, entry.authorColor]),
+      [
+        [1, true, "#alice"],
+        [2, false, "#alice"],
+        [3, true, "#bob"],
+        [4, true, undefined]
+      ]
+    );
+  });
+
   test("keeps placeholders for edited and newly inserted lines", () => {
     const entries = buildFileBlameRangeEntries(
       [
@@ -119,6 +146,34 @@ suite("file blame formatting", () => {
         [3, true, fileBlameText({ line: 3, revision: "1", author: "alice" })],
         [4, false, "\u00a0"],
         [5, false, "\u00a0"]
+      ]
+    );
+  });
+
+  test("carries author colors for range leaders, followers and placeholders", () => {
+    const authorColors = new Map([
+      ["alice", "#alice"],
+      ["bob", "#bob"]
+    ]);
+    const entries = buildFileBlameRangeEntries(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 3, revision: "2", author: "bob" },
+        { line: 4, revision: "2", author: "bob" }
+      ],
+      0,
+      4,
+      authorColors
+    );
+
+    assert.deepStrictEqual(
+      entries.map(entry => [entry.line, entry.leader, entry.authorColor]),
+      [
+        [1, true, "#alice"],
+        [2, false, undefined],
+        [3, true, "#bob"],
+        [4, false, "#bob"],
+        [5, false, undefined]
       ]
     );
   });
@@ -185,6 +240,12 @@ suite("file blame formatting", () => {
   });
 
   test("sliced formatting matches filtering the full result", () => {
+    const authorColors = new Map([
+      ["a", "#a"],
+      ["b", "#b"],
+      ["c", "#c"],
+      ["d", "#d"]
+    ]);
     const lines = [
       { line: 1, revision: "1", author: "a" },
       { line: 4, revision: "2", author: "b" },
@@ -193,9 +254,10 @@ suite("file blame formatting", () => {
     ];
     const sliced = buildFileBlameEntries(
       sliceFileBlameLines(lines, 1, 6),
-      false
+      false,
+      authorColors
     );
-    const filtered = buildFileBlameEntries(lines, false).filter(
+    const filtered = buildFileBlameEntries(lines, false, authorColors).filter(
       entry => entry.line - 1 >= 1 && entry.line - 1 <= 6
     );
 
