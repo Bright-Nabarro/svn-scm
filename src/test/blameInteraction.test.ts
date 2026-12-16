@@ -133,6 +133,43 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("passes session author colors when rendering file blame", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "2", author: "bob" }
+      ],
+      true,
+      false
+    );
+    const target = recordingEditor(
+      "/blame/author-colors-render.txt",
+      [0]
+    ).editor;
+    const calls: Array<ReadonlyMap<string, string> | undefined> = [];
+    (session as any).decorations = {
+      renderFileBlame(...args: any[]) {
+        calls.push(args[3] as ReadonlyMap<string, string> | undefined);
+      },
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      renderGutter() {},
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+
+    try {
+      session.renderFileBlame(target);
+      assert.equal(calls.length, 1);
+      assert.strictEqual(calls[0]?.get("alice"), BLAME_AUTHOR_PALETTE[0]);
+      assert.strictEqual(calls[0]?.get("bob"), BLAME_AUTHOR_PALETTE[1]);
+    } finally {
+      session.dispose();
+    }
+  });
+
   test("shares a pending revision lookup and decorates the latest selection", async () => {
     const log = deferred<ISvnLogEntry | undefined>();
     let calls = 0;
@@ -156,6 +193,7 @@ suite("Blame interaction", () => {
     (session as any).decorations = {
       clearActive() {},
       clearFileBlame() {},
+      clearAuthorGutter() {},
       renderGutter() {},
       dispose() {},
       renderActive: (target: TextEditor, _blame: unknown, message?: string) => {
@@ -205,6 +243,7 @@ suite("Blame interaction", () => {
     (session as any).decorations = {
       clearActive() {},
       clearFileBlame() {},
+      clearAuthorGutter() {},
       renderActive() {},
       renderGutter() {},
       dispose() {}
@@ -325,6 +364,51 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("renders the separate author gutter with file blame", () => {
+    const definitions: Array<{
+      before?: { width?: string };
+      gutterIconPath?: Uri;
+    }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(
+        options as {
+          before?: { width?: string };
+          gutterIconPath?: Uri;
+        }
+      );
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/file-blame-gutter.txt", [0, 1], 2);
+    try {
+      decorations.renderFileBlame(
+        target.editor,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "2", author: "bob" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const gutterTypes = definitions.filter(
+        definition => definition.gutterIconPath
+      );
+      const columnTypes = definitions.filter(
+        definition => !definition.gutterIconPath
+      );
+      assert.equal(gutterTypes.length, 2);
+      assert.equal(columnTypes.length, 2);
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
   test("keeps the original revision circles in the blame gutter", () => {
     const definitions: Array<{ gutterIconPath?: Uri }> = [];
     const original = window.createTextEditorDecorationType;
@@ -400,6 +484,7 @@ suite("Blame interaction", () => {
         renders++;
       },
       clearFileBlame() {},
+      clearAuthorGutter() {},
       renderGutter() {},
       clearActive() {},
       renderActive() {},
@@ -429,6 +514,7 @@ suite("Blame interaction", () => {
       clearFileBlame() {
         events.push("clearFileBlame");
       },
+      clearAuthorGutter() {},
       renderGutter() {
         events.push("renderGutter");
       },
@@ -490,6 +576,7 @@ suite("Blame interaction", () => {
     (session as any).decorations = {
       renderFileBlame() {},
       clearFileBlame() {},
+      clearAuthorGutter() {},
       renderGutter() {},
       clearGutter() {},
       clearActive() {},
@@ -531,6 +618,7 @@ suite("Blame interaction", () => {
     (session as any).decorations = {
       renderFileBlame() {},
       clearFileBlame() {},
+      clearAuthorGutter() {},
       renderGutter() {},
       clearGutter() {},
       clearActive() {},

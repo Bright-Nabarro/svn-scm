@@ -170,7 +170,8 @@ export class BlameDecorations implements Disposable {
   public renderFileBlame(
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
-    renderAll: boolean
+    renderAll: boolean,
+    authorColors?: BlameAuthorColorMap
   ): void {
     const viewport = renderAll
       ? undefined
@@ -213,6 +214,7 @@ export class BlameDecorations implements Disposable {
 
     editor.setDecorations(this.fileBlameLeader!, leaders);
     editor.setDecorations(this.fileBlameCompact!, followers);
+    this.renderAuthorColorGutter(editor, lines, authorColors);
   }
 
   public renderAuthorColorGutter(

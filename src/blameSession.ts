@@ -69,6 +69,7 @@ export class BlameSession implements Disposable {
     } else {
       this.cancelFileBlameTimers();
       this.decorations.clearFileBlame();
+      this.decorations.clearAuthorGutter();
       this.fileBlameRendered = new WeakMap();
     }
 
@@ -83,7 +84,12 @@ export class BlameSession implements Disposable {
     const lineCount = editor.document.lineCount;
     if (!shouldUseFileBlameViewport(lineCount, this.uniqueRevisionCount)) {
       if (this.fileBlameRendered.has(editor)) return;
-      this.decorations.renderFileBlame(editor, this.lines, true);
+      this.decorations.renderFileBlame(
+        editor,
+        this.lines,
+        true,
+        this.authorColors
+      );
       this.fileBlameRendered.set(editor, undefined);
       return;
     }
@@ -109,7 +115,12 @@ export class BlameSession implements Disposable {
       return;
     }
 
-    this.decorations.renderFileBlame(editor, this.lines, false);
+    this.decorations.renderFileBlame(
+      editor,
+      this.lines,
+      false,
+      this.authorColors
+    );
     this.fileBlameRendered.set(
       editor,
       fileBlameViewportRange(editor.visibleRanges, lineCount)
@@ -144,6 +155,7 @@ export class BlameSession implements Disposable {
       this.renderFileBlame(editor);
     } else {
       this.decorations.clearFileBlame();
+      this.decorations.clearAuthorGutter();
       if (this.blameEnabled) {
         this.renderGutter(editor);
       }
