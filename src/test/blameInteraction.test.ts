@@ -409,6 +409,40 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("renders author gutter across the full document in full file blame mode", () => {
+    const { editor: target, calls } = recordingEditor(
+      "/blame/gutter-full-document.txt",
+      [0],
+      500
+    );
+    const decorations = new BlameDecorations();
+    try {
+      decorations.renderFileBlame(
+        target,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 400, revision: "2", author: "bob" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const gutterLines = calls
+        .flatMap(call => call.ranges)
+        .filter(item => item instanceof Range)
+        .map(item => item.start.line + 1);
+      assert.deepStrictEqual(
+        gutterLines.sort((a, b) => a - b),
+        [1, 400]
+      );
+    } finally {
+      decorations.dispose();
+    }
+  });
+
   test("renders author color backgrounds behind file blame text", () => {
     const { editor: target, calls } = recordingEditor(
       "/blame/file-blame-background.txt",

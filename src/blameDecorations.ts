@@ -13,6 +13,7 @@ import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
   buildFileBlameRangeEntries,
   fileBlameViewportRange,
+  FileBlameViewportRange,
   FILE_BLAME_COLUMN_WIDTH,
   revisionLabel
 } from "./blameFormat";
@@ -241,27 +242,21 @@ export class BlameDecorations implements Disposable {
 
     editor.setDecorations(this.fileBlameLeader!, leaders);
     editor.setDecorations(this.fileBlameCompact!, followers);
-    this.renderAuthorColorGutter(editor, lines, authorColors);
+    this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
   }
 
   public renderAuthorColorGutter(
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
-    authorColors?: BlameAuthorColorMap
+    authorColors?: BlameAuthorColorMap,
+    range?: FileBlameViewportRange
   ): void {
     if (editor.document.isClosed) return;
 
     const byColor = new Map<string, number[]>();
     for (const line of lines) {
       const zeroBased = line.line - 1;
-      const visible =
-        editor.visibleRanges.length === 0 ||
-        editor.visibleRanges.some(
-          range =>
-            zeroBased >= Math.max(0, range.start.line - VIEWPORT_BUFFER) &&
-            zeroBased <= range.end.line + VIEWPORT_BUFFER
-        );
-      if (!visible) continue;
+      if (range && (zeroBased < range.from || zeroBased > range.to)) continue;
       const color = line.author ? authorColors?.get(line.author) : undefined;
       if (!color) continue;
       const colorLines = byColor.get(color) ?? [];
