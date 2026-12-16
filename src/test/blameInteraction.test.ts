@@ -409,6 +409,56 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("renders author color backgrounds behind file blame text", () => {
+    const { editor: target, calls } = recordingEditor(
+      "/blame/file-blame-background.txt",
+      [0],
+      5
+    );
+    const decorations = new BlameDecorations();
+    try {
+      decorations.renderFileBlame(
+        target,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "1", author: "alice" },
+          { line: 3, revision: "2", author: "bob" },
+          { line: 5, revision: "3", author: "alice" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const items = calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => {
+          const before = (
+            item as {
+              renderOptions?: { before?: { backgroundColor?: string } };
+            }
+          ).renderOptions?.before;
+          return {
+            line: item.range!.start.line + 1,
+            backgroundColor: before?.backgroundColor
+          };
+        });
+      items.sort((left, right) => left.line - right.line);
+      assert.deepStrictEqual(items, [
+        { line: 1, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 2, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 3, backgroundColor: "rgba(68, 85, 102, 0.2)" },
+        { line: 4, backgroundColor: "transparent" },
+        { line: 5, backgroundColor: "rgba(17, 34, 51, 0.2)" }
+      ]);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
   test("keeps the original revision circles in the blame gutter", () => {
     const definitions: Array<{ gutterIconPath?: Uri }> = [];
     const original = window.createTextEditorDecorationType;

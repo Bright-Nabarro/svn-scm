@@ -21,6 +21,7 @@ import { SvnBlameLine } from "./parser/blameParser";
 const VIEWPORT_BUFFER = 200;
 export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
 export const FILE_BLAME_AUTHOR_BAR_OPACITY = 0.6;
+export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY = 0.2;
 
 function colorChannels(color: string): [number, number, number] | undefined {
   const match = /^#([0-9a-f]{6})$/i.exec(color);
@@ -29,6 +30,14 @@ function colorChannels(color: string): [number, number, number] | undefined {
   }
   const value = parseInt(match[1], 16);
   return [(value >> 16) & 0xff, (value >> 8) & 0xff, value & 0xff];
+}
+
+function colorWithAlpha(color: string, opacity: number): string | undefined {
+  const channels = colorChannels(color);
+  if (!channels) {
+    return undefined;
+  }
+  return `rgba(${channels.join(", ")}, ${opacity})`;
 }
 
 function gutterIconForColor(color: string): Uri | undefined {
@@ -182,32 +191,50 @@ export class BlameDecorations implements Disposable {
     const entries = buildFileBlameRangeEntries(
       lines,
       viewport ? viewport.from : 0,
-      viewport ? viewport.to : editor.document.lineCount - 1
+      viewport ? viewport.to : editor.document.lineCount - 1,
+      authorColors
     );
 
     this.ensureFileBlameTypes();
 
     const leaderOptions = new Map<
       string,
-      { before: { contentText: string } }
+      { before: { contentText: string; backgroundColor: string } }
     >();
     const leaders: Array<{
       range: Range;
-      renderOptions: { before: { contentText: string } };
+      renderOptions: {
+        before: { contentText: string; backgroundColor: string };
+      };
     }> = [];
-    const followers: Range[] = [];
+    const followers: Array<{
+      range: Range;
+      renderOptions: { before: { backgroundColor: string } };
+    }> = [];
 
     for (const entry of entries) {
       const range = new Range(entry.line - 1, 0, entry.line - 1, 0);
+      const backgroundColor = entry.authorColor
+        ? (colorWithAlpha(
+            entry.authorColor,
+            FILE_BLAME_AUTHOR_BACKGROUND_OPACITY
+          ) ?? "transparent")
+        : "transparent";
       if (!entry.leader) {
-        followers.push(range);
+        followers.push({
+          range,
+          renderOptions: { before: { backgroundColor } }
+        });
         continue;
       }
 
-      let renderOptions = leaderOptions.get(entry.text);
+      const optionKey = `${entry.text}\u0000${backgroundColor}`;
+      let renderOptions = leaderOptions.get(optionKey);
       if (!renderOptions) {
-        renderOptions = { before: { contentText: entry.text } };
-        leaderOptions.set(entry.text, renderOptions);
+        renderOptions = {
+          before: { contentText: entry.text, backgroundColor }
+        };
+        leaderOptions.set(optionKey, renderOptions);
       }
       leaders.push({ range, renderOptions });
     }
