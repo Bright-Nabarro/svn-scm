@@ -1,12 +1,10 @@
 import * as assert from "assert";
 import {
-  buildFileBlameEntries,
   buildFileBlameRangeEntries,
   fileBlameVisibleRange,
   fileBlameText,
   fileBlameViewportRange,
   FILE_BLAME_AUTHOR_MAX,
-  formatBlameDate,
   revisionLabel,
   shouldRefreshFileBlameViewport,
   shouldUseFileBlameViewport,
@@ -17,12 +15,6 @@ suite("file blame formatting", () => {
   test("labels committed and local revisions", () => {
     assert.strictEqual(revisionLabel("123"), "r123");
     assert.strictEqual(revisionLabel("-"), "local");
-  });
-
-  test("formats dates as yyyy/mm/dd", () => {
-    assert.strictEqual(formatBlameDate("2025-01-01T00:00:00Z"), "2025/01/01");
-    assert.strictEqual(formatBlameDate(undefined), "");
-    assert.strictEqual(formatBlameDate("not-a-date"), "");
   });
 
   test("aligns author and revision", () => {
@@ -70,76 +62,6 @@ suite("file blame formatting", () => {
 
     assert.strictEqual(author.length, FILE_BLAME_AUTHOR_MAX);
     assert.strictEqual(author, "abcdefghijklmn…");
-  });
-
-  test("compacts consecutive lines from the same revision", () => {
-    const entries = buildFileBlameEntries(
-      [
-        { line: 1, revision: "1", author: "alice" },
-        { line: 2, revision: "1", author: "alice" },
-        { line: 3, revision: "2", author: "bob" }
-      ],
-      true
-    );
-
-    assert.strictEqual(
-      entries[0].text,
-      fileBlameText({ line: 1, revision: "1", author: "alice" })
-    );
-    assert.strictEqual(entries[1].text, " ");
-    assert.strictEqual(
-      entries[2].text,
-      fileBlameText({ line: 3, revision: "2", author: "bob" })
-    );
-    assert.deepStrictEqual(
-      entries.map(entry => entry.leader),
-      [true, false, true]
-    );
-  });
-
-  test("can render every line without compaction", () => {
-    const entries = buildFileBlameEntries(
-      [
-        { line: 1, revision: "1", author: "alice" },
-        { line: 2, revision: "1", author: "alice" }
-      ],
-      false
-    );
-
-    assert.deepStrictEqual(
-      entries.map(entry => entry.text),
-      [
-        fileBlameText({ line: 1, revision: "1", author: "alice" }),
-        fileBlameText({ line: 2, revision: "1", author: "alice" })
-      ]
-    );
-  });
-
-  test("carries author colors on leader and compact entries", () => {
-    const authorColors = new Map([
-      ["alice", "#alice"],
-      ["bob", "#bob"]
-    ]);
-    const entries = buildFileBlameEntries(
-      [
-        { line: 1, revision: "1", author: "alice" },
-        { line: 2, revision: "1", author: "alice" },
-        { line: 3, revision: "2", author: "bob" },
-        { line: 4, revision: "3" }
-      ],
-      true,
-      authorColors
-    );
-
-    assert.deepStrictEqual(
-      entries.map(entry => [entry.line, entry.leader, entry.authorColor]),
-      [
-        [1, true, "#alice"],
-        [2, false, "#alice"],
-        [3, true, "#bob"],
-        [4, true, undefined]
-      ]
-    );
   });
 
   test("keeps placeholders for edited and newly inserted lines", () => {
@@ -252,31 +174,6 @@ suite("file blame formatting", () => {
     );
     assert.deepStrictEqual(sliceFileBlameLines(lines, 10, 20), []);
     assert.deepStrictEqual(sliceFileBlameLines(lines, 5, 4), []);
-  });
-
-  test("sliced formatting matches filtering the full result", () => {
-    const authorColors = new Map([
-      ["a", "#a"],
-      ["b", "#b"],
-      ["c", "#c"],
-      ["d", "#d"]
-    ]);
-    const lines = [
-      { line: 1, revision: "1", author: "a" },
-      { line: 4, revision: "2", author: "b" },
-      { line: 7, revision: "3", author: "c" },
-      { line: 9, revision: "4", author: "d" }
-    ];
-    const sliced = buildFileBlameEntries(
-      sliceFileBlameLines(lines, 1, 6),
-      false,
-      authorColors
-    );
-    const filtered = buildFileBlameEntries(lines, false, authorColors).filter(
-      entry => entry.line - 1 >= 1 && entry.line - 1 <= 6
-    );
-
-    assert.deepStrictEqual(sliced, filtered);
   });
 
   test("reports the visible span", () => {

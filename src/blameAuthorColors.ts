@@ -1,5 +1,3 @@
-import { SvnBlameLine } from "./parser/blameParser";
-
 export const BLAME_AUTHOR_PALETTE = [
   "#4D8BFF",
   "#FF9A3D",
@@ -26,16 +24,4 @@ export function addBlameAuthorColor(
     author,
     BLAME_AUTHOR_PALETTE[colors.size % BLAME_AUTHOR_PALETTE.length]
   );
-}
-
-export function buildBlameAuthorColors(
-  lines: readonly SvnBlameLine[]
-): Map<string, string> {
-  const colors = new Map<string, string>();
-
-  for (const line of lines) {
-    addBlameAuthorColor(colors, line.author);
-  }
-
-  return colors;
 }

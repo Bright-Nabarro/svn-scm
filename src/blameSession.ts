@@ -31,7 +31,7 @@ export class BlameSession implements Disposable {
     FileBlameViewportRange | undefined
   >();
   private revisions = new Set<string>();
-  private fileBlameColumnVisible = true;
+  private fileBlameColumnVisible: boolean;
   private readonly fileBlameTimers = new Map<
     TextEditor,
     ReturnType<typeof setTimeout>
@@ -48,8 +48,10 @@ export class BlameSession implements Disposable {
     public readonly repository: Repository,
     private lines: SvnBlameLine[],
     private fileBlameEnabled = false,
-    private blameEnabled = false
+    private blameEnabled = false,
+    fileBlameColumnVisible = true
   ) {
+    this.fileBlameColumnVisible = fileBlameColumnVisible;
     this.authorColors = new Map<string, string>();
     for (const line of lines) {
       this.revisions.add(line.revision);
@@ -226,6 +228,10 @@ export class BlameSession implements Disposable {
 
   public isFileBlameEnabled(): boolean {
     return this.fileBlameEnabled;
+  }
+
+  public isFileBlameColumnVisible(): boolean {
+    return this.fileBlameColumnVisible;
   }
 
   public getAuthorColors(): BlameAuthorColorMap {

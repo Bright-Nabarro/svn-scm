@@ -46,22 +46,6 @@ function truncate(value: string, max: number): string {
     : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
-export function formatBlameDate(value?: string): string {
-  if (!value) {
-    return "";
-  }
-
-  const date = new Date(value);
-  if (Number.isNaN(date.valueOf())) {
-    return "";
-  }
-
-  const year = String(date.getUTCFullYear()).padStart(4, "0");
-  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
-  const day = String(date.getUTCDate()).padStart(2, "0");
-  return `${year}/${month}/${day}`;
-}
-
 export function fileBlameText(line: SvnBlameLine): string {
   const author = (
     line.author ? truncate(line.author, FILE_BLAME_AUTHOR_MAX) : "unknown"
@@ -69,41 +53,6 @@ export function fileBlameText(line: SvnBlameLine): string {
   const revision = revisionLabel(line.revision);
 
   return `${author} ${revision}`;
-}
-
-/**
- * Consecutive lines from the same revision share one label so a long block
- * does not repeat the same text on every row.
- */
-export function buildFileBlameEntries(
-  lines: readonly SvnBlameLine[],
-  compact = true,
-  authorColors?: BlameAuthorColorMap
-): FileBlameEntry[] {
-  const entries: FileBlameEntry[] = [];
-  let previousRevision: string | undefined;
-
-  for (const line of lines) {
-    const text =
-      compact && previousRevision === line.revision
-        ? FILE_BLAME_PLACEHOLDER
-        : fileBlameText(line);
-    const entry: FileBlameEntry = {
-      line: line.line,
-      text,
-      leader: !(compact && previousRevision === line.revision)
-    };
-    const authorColor = line.author
-      ? authorColors?.get(line.author)
-      : undefined;
-    if (authorColor !== undefined) {
-      entry.authorColor = authorColor;
-    }
-    entries.push(entry);
-    previousRevision = line.revision;
-  }
-
-  return entries;
 }
 
 /**

@@ -5,6 +5,7 @@ import {
   TextDocument,
   TextDocumentChangeEvent,
   TextEditor,
+  Uri,
   window,
   workspace
 } from "vscode";
@@ -23,6 +24,7 @@ interface PendingBlame {
   controller: AbortController;
   blame?: boolean;
   fileBlame?: boolean;
+  fileBlameColumnVisible?: boolean;
 }
 
 export class BlameController implements Disposable {
@@ -46,8 +48,9 @@ export class BlameController implements Disposable {
       commands.registerCommand("svn.blame.toggleFile", () =>
         this.toggleFileActive()
       ),
-      commands.registerCommand("svn.blame.toggleFileBlameColumn", () =>
-        this.toggleFileBlameColumn()
+      commands.registerCommand(
+        "svn.blame.toggleFileBlameColumn",
+        (resource?: { uri?: Uri }) => this.toggleFileBlameColumn(resource?.uri)
       ),
       languages.registerHoverProvider(
         { scheme: "file" },
@@ -170,10 +173,30 @@ export class BlameController implements Disposable {
     if (editor) this.clear(editor.document.uri.fsPath);
   }
 
-  private toggleFileBlameColumn(): void {
-    const editor = window.activeTextEditor;
+  private toggleFileBlameColumn(uri?: Uri): void {
+    const active = window.activeTextEditor;
+    const editor = uri
+      ? (window.visibleTextEditors.find(
+          visible => visible.document.uri.toString() === uri.toString()
+        ) ??
+        (active?.document.uri.toString() === uri.toString()
+          ? active
+          : undefined))
+      : active;
     if (!editor || editor.document.uri.scheme !== "file") return;
-    this.sessionFor(editor)?.toggleFileBlameColumn(editor);
+    const session = this.sessionFor(editor);
+    if (!session) return;
+
+    session.toggleFileBlameColumn(editor);
+    const documentUri = editor.document.uri.toString();
+    for (const visible of window.visibleTextEditors) {
+      if (
+        visible !== editor &&
+        visible.document.uri.toString() === documentUri
+      ) {
+        session.renderFileBlame(visible);
+      }
+    }
   }
 
   public async toggleActive(): Promise<void> {
@@ -241,7 +264,8 @@ export class BlameController implements Disposable {
     editor: TextEditor,
     interactive: boolean,
     initialFileBlame = false,
-    initialBlame = true
+    initialBlame = true,
+    initialFileBlameColumnVisible = true
   ): Promise<void> {
     const document = editor.document;
     const file = document.uri.fsPath;
@@ -261,6 +285,9 @@ export class BlameController implements Disposable {
       if (initialFileBlame) {
         existing.setFileBlameEnabled(editor, true);
       }
+      if (!initialFileBlameColumnVisible) {
+        existing.hideFileBlameColumn();
+      }
       if (initialBlame) {
         if (existing.isBlameEnabled()) {
           if (!initialFileBlame) existing.render(editor);
@@ -275,7 +302,10 @@ export class BlameController implements Disposable {
     }
     const pending = this.pendingBlame.get(file);
     if (pending) {
-      if (initialFileBlame) pending.fileBlame = true;
+      if (initialFileBlame) {
+        pending.fileBlame = true;
+        pending.fileBlameColumnVisible = initialFileBlameColumnVisible;
+      }
       if (initialBlame) pending.blame = true;
       return;
     }
@@ -283,7 +313,10 @@ export class BlameController implements Disposable {
     const request: PendingBlame = {
       controller: new AbortController(),
       blame: initialBlame || undefined,
-      fileBlame: initialFileBlame || undefined
+      fileBlame: initialFileBlame || undefined,
+      fileBlameColumnVisible: initialFileBlame
+        ? initialFileBlameColumnVisible
+        : undefined
     };
     const documentVersion = document.version;
     this.pendingBlame.set(file, request);
@@ -330,7 +363,8 @@ export class BlameController implements Disposable {
         repository,
         lines,
         request.fileBlame ?? false,
-        request.blame ?? false
+        request.blame ?? false,
+        request.fileBlameColumnVisible ?? true
       );
       this.sessions.set(file, session);
       session.render(editor);
@@ -387,16 +421,23 @@ export class BlameController implements Disposable {
     }
 
     const file = document.uri.fsPath;
+    const session = this.sessions.get(file);
+    const pending = this.pendingBlame.get(file);
     const fileBlameEnabled =
-      this.sessions.get(file)?.isFileBlameEnabled() ??
-      this.pendingBlame.get(file)?.fileBlame ??
-      false;
-    const blameEnabled =
-      this.sessions.get(file)?.isBlameEnabled() ??
-      this.pendingBlame.get(file)?.blame ??
-      false;
+      session?.isFileBlameEnabled() ?? pending?.fileBlame ?? false;
+    const blameEnabled = session?.isBlameEnabled() ?? pending?.blame ?? false;
+    const fileBlameColumnVisible =
+      session?.isFileBlameColumnVisible() ??
+      pending?.fileBlameColumnVisible ??
+      true;
     this.clear(file);
-    void this.show(editor, false, fileBlameEnabled, blameEnabled);
+    void this.show(
+      editor,
+      false,
+      fileBlameEnabled,
+      blameEnabled,
+      fileBlameColumnVisible
+    );
   }
 
   private isRequestCurrent(

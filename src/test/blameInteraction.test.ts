@@ -813,74 +813,7 @@ suite("Blame interaction", () => {
     }
   });
 
-  test("hides the file blame column without clearing author gutter or selection", () => {
-    const session = new BlameSession(
-      {} as Repository,
-      [{ line: 1, revision: "-", author: "alice" }],
-      true,
-      true
-    );
-    const events: string[] = [];
-    (session as any).decorations = {
-      clearFileBlameColumn() {
-        events.push("clearFileBlameColumn");
-      },
-      clearFileBlame() {
-        events.push("clearFileBlame");
-      },
-      clearAuthorGutter() {
-        events.push("clearAuthorGutter");
-      },
-      clearGutter() {
-        events.push("clearGutter");
-      },
-      clearActive() {
-        events.push("clearActive");
-      },
-      renderFileBlame() {},
-      renderGutter() {},
-      renderActive() {},
-      dispose() {}
-    };
-    try {
-      session.hideFileBlameColumn();
-      session.hideFileBlameColumn();
-      assert.deepStrictEqual(events, ["clearFileBlameColumn"]);
-    } finally {
-      session.dispose();
-    }
-  });
-
-  test("ignores hide file blame column when file blame is disabled", () => {
-    const session = new BlameSession(
-      {} as Repository,
-      [{ line: 1, revision: "-", author: "alice" }],
-      false,
-      true
-    );
-    let clears = 0;
-    (session as any).decorations = {
-      clearFileBlameColumn() {
-        clears++;
-      },
-      clearFileBlame() {},
-      clearAuthorGutter() {},
-      clearGutter() {},
-      clearActive() {},
-      renderFileBlame() {},
-      renderGutter() {},
-      renderActive() {},
-      dispose() {}
-    };
-    try {
-      session.hideFileBlameColumn();
-      assert.equal(clears, 0);
-    } finally {
-      session.dispose();
-    }
-  });
-
-  test("keeps the column hidden and resets it when file blame is re-enabled", () => {
+  test("keeps the column hidden across renders and resets it when file blame is re-enabled", () => {
     const session = new BlameSession(
       {} as Repository,
       [{ line: 1, revision: "-", author: "alice" }],
@@ -904,7 +837,7 @@ suite("Blame interaction", () => {
     };
     try {
       assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
-      session.hideFileBlameColumn();
+      session.toggleFileBlameColumn(target);
       assert.strictEqual(
         session.getFileBlameHover(target.document, new Position(0, 0)),
         undefined
@@ -917,92 +850,6 @@ suite("Blame interaction", () => {
       session.setFileBlameEnabled(target, true);
       assert.equal(renderColumnValues[renderColumnValues.length - 1], true);
       assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
-    } finally {
-      session.dispose();
-    }
-  });
-
-  test("restores the file blame column without clearing author gutter or selection", () => {
-    const session = new BlameSession(
-      {} as Repository,
-      [{ line: 1, revision: "-", author: "alice" }],
-      true,
-      false
-    );
-    const target = recordingEditor("/blame/restored-column.txt", [0], 1).editor;
-    const events: string[] = [];
-    const renderColumnValues: boolean[] = [];
-    (session as any).decorations = {
-      clearFileBlameColumn() {
-        events.push("clearFileBlameColumn");
-      },
-      clearFileBlame() {
-        events.push("clearFileBlame");
-      },
-      clearAuthorGutter() {
-        events.push("clearAuthorGutter");
-      },
-      clearGutter() {
-        events.push("clearGutter");
-      },
-      clearActive() {
-        events.push("clearActive");
-      },
-      renderFileBlame(...args: any[]) {
-        renderColumnValues.push(Boolean(args[4]));
-      },
-      renderGutter() {},
-      renderActive() {},
-      dispose() {}
-    };
-    try {
-      session.renderFileBlame(target);
-      session.hideFileBlameColumn();
-      assert.strictEqual(
-        session.getFileBlameHover(target.document, new Position(0, 0)),
-        undefined
-      );
-
-      session.restoreFileBlameColumn(target);
-      session.restoreFileBlameColumn(target);
-
-      assert.deepStrictEqual(renderColumnValues, [true, true]);
-      assert.deepStrictEqual(events, ["clearFileBlameColumn"]);
-      assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
-    } finally {
-      session.dispose();
-    }
-  });
-
-  test("ignores restoring the file blame column when file blame is disabled", () => {
-    const session = new BlameSession(
-      {} as Repository,
-      [{ line: 1, revision: "-", author: "alice" }],
-      false,
-      true
-    );
-    const target = recordingEditor(
-      "/blame/restore-disabled.txt",
-      [0],
-      1
-    ).editor;
-    let renders = 0;
-    (session as any).decorations = {
-      clearFileBlameColumn() {},
-      clearFileBlame() {},
-      clearAuthorGutter() {},
-      clearGutter() {},
-      clearActive() {},
-      renderFileBlame() {
-        renders++;
-      },
-      renderGutter() {},
-      renderActive() {},
-      dispose() {}
-    };
-    try {
-      session.restoreFileBlameColumn(target);
-      assert.equal(renders, 0);
     } finally {
       session.dispose();
     }
@@ -1101,10 +948,27 @@ suite("Blame interaction", () => {
     const informationMessages: string[] = [];
     let controller: BlameController;
     let active: TextEditor | undefined;
+    let visibleEditors: TextEditor[] = [];
     let lookup: (
       uri: Uri
     ) => ReturnType<SourceControlManager["getRepositoryFromUri"]>;
     const toggleBlame = () => controller.toggleActive();
+    const waitForReplacementSession = async (
+      file: string,
+      previous: BlameSession
+    ): Promise<BlameSession> => {
+      let current = (controller as any).sessions.get(file) as
+        BlameSession | undefined;
+      for (let index = 0; index < 20; index++) {
+        if (current && current !== previous) return current;
+        await new Promise(resolve => setImmediate(resolve));
+        current = (controller as any).sessions.get(file) as
+          BlameSession | undefined;
+      }
+      assert.ok(current);
+      assert.notStrictEqual(current, previous);
+      return current;
+    };
 
     function stub(object: any, key: string, value: unknown) {
       const original = object[key];
@@ -1116,6 +980,7 @@ suite("Blame interaction", () => {
 
     setup(() => {
       active = undefined;
+      visibleEditors = [];
       lookup = async () => null;
       commandHandlers.clear();
       informationMessages.length = 0;
@@ -1137,6 +1002,17 @@ suite("Blame interaction", () => {
       });
       restores.push(() =>
         Object.defineProperty(window, "activeTextEditor", descriptor)
+      );
+      const visibleDescriptor = Object.getOwnPropertyDescriptor(
+        window,
+        "visibleTextEditors"
+      )!;
+      Object.defineProperty(window, "visibleTextEditors", {
+        configurable: true,
+        get: () => visibleEditors
+      });
+      restores.push(() =>
+        Object.defineProperty(window, "visibleTextEditors", visibleDescriptor)
       );
       stub(workspace, "getConfiguration", () => ({
         get: (key: string) => key === "blame.auto"
@@ -1244,8 +1120,12 @@ suite("Blame interaction", () => {
       assert.equal(calls, 2);
     });
 
-    test("does not register the ordinary blame toggle command", () => {
+    test("does not register removed blame toggle commands", () => {
       assert.equal(commandHandlers.has("svn.blame.toggle"), false);
+      assert.equal(
+        commandHandlers.has("svn.blame.restoreFileBlameColumn"),
+        false
+      );
     });
 
     test("toggles the active editor's file blame column", () => {
@@ -1262,10 +1142,49 @@ suite("Blame interaction", () => {
       (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
 
       assert.deepStrictEqual(toggled, [target]);
-      assert.equal(
-        commandHandlers.has("svn.blame.restoreFileBlameColumn"),
-        false
-      );
+    });
+
+    test("routes the gutter menu command to the clicked editor", () => {
+      const activeTarget = fullEditor("/blame/active-column.txt");
+      const clickedTarget = fullEditor("/blame/clicked-column.txt");
+      const toggled: TextEditor[] = [];
+      (controller as any).sessions.set(clickedTarget.document.uri.fsPath, {
+        toggleFileBlameColumn(editor: TextEditor) {
+          toggled.push(editor);
+        },
+        dispose() {}
+      });
+      active = activeTarget;
+      visibleEditors = [activeTarget, clickedTarget];
+
+      (
+        commandHandlers.get("svn.blame.toggleFileBlameColumn") as (arg: {
+          uri: Uri;
+        }) => void
+      )({ uri: clickedTarget.document.uri });
+
+      assert.deepStrictEqual(toggled, [clickedTarget]);
+    });
+
+    test("renders the column toggle in sibling editors of the same document", () => {
+      const first = fullEditor("/blame/shared-column.txt");
+      const second = fullEditor("/blame/shared-column.txt");
+      const events: string[] = [];
+      (controller as any).sessions.set(first.document.uri.fsPath, {
+        toggleFileBlameColumn(editor: TextEditor) {
+          events.push(editor === first ? "toggle-first" : "toggle-other");
+        },
+        renderFileBlame(editor: TextEditor) {
+          events.push(editor === second ? "render-second" : "render-first");
+        },
+        dispose() {}
+      });
+      active = first;
+      visibleEditors = [first, second];
+
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+
+      assert.deepStrictEqual(events, ["toggle-first", "render-second"]);
     });
 
     test("ignores toggle file blame column for non-file editors", () => {
@@ -1578,17 +1497,39 @@ suite("Blame interaction", () => {
       assert.equal(first.isFileBlameEnabled(), true);
 
       listeners.get("onDidSaveTextDocument")!(target.document);
-      for (let i = 0; i < 20; i++) {
-        const current = (controller as any).sessions.get(file);
-        if (current && current !== first && blameCalls >= 2) break;
-        await new Promise(resolve => setImmediate(resolve));
-      }
-
-      const second = (controller as any).sessions.get(file) as BlameSession;
-      assert.ok(second);
-      assert.notStrictEqual(second, first);
+      const second = await waitForReplacementSession(file, first);
       assert.equal(blameCalls, 2);
       assert.equal(second.isFileBlameEnabled(), true);
+    });
+
+    test("preserves a hidden file blame column when auto blame restarts on save", async () => {
+      const target = fullEditor("/blame/save-hidden-column.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+      assert.equal(first.isFileBlameColumnVisible(), false);
+
+      listeners.get("onDidSaveTextDocument")!(target.document);
+      const second = await waitForReplacementSession(file, first);
+
+      assert.equal(blameCalls, 2);
+      assert.equal(second.isFileBlameEnabled(), true);
+      assert.equal(second.isFileBlameColumnVisible(), false);
     });
 
     test("preserves both blame modes when auto blame restarts on save", async () => {
@@ -1613,15 +1554,7 @@ suite("Blame interaction", () => {
       assert.ok(first);
 
       listeners.get("onDidSaveTextDocument")!(target.document);
-      for (let i = 0; i < 20; i++) {
-        const current = (controller as any).sessions.get(file);
-        if (current && current !== first && blameCalls >= 2) break;
-        await new Promise(resolve => setImmediate(resolve));
-      }
-
-      const second = (controller as any).sessions.get(file) as BlameSession;
-      assert.ok(second);
-      assert.notStrictEqual(second, first);
+      const second = await waitForReplacementSession(file, first);
       assert.equal(blameCalls, 2);
       assert.equal(second.isBlameEnabled(), true);
       assert.equal(second.isFileBlameEnabled(), true);

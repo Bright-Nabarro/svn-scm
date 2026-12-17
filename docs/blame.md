@@ -6,8 +6,8 @@ SVN for VSCode can annotate a saved, versioned file with the revision that last 
 
 - **SVN: Show Blame** runs blame for the active saved versioned file. Save pending editor changes first so filesystem blame data cannot be applied to a different in-memory buffer.
 - **SVN: Hide Blame** removes blame decorations for the active file.
-- **SVN: Toggle Blame** switches blame on or off.
-- **SVN: Toggle File Blame** adds or removes the left-side file blame column.
+- **SVN: Toggle File Blame** adds or removes file blame mode, including the left-side file blame column and author gutter.
+- **SVN: Toggle File Blame Column** hides or restores only the left-side file blame column. It is also available from the line-number/gutter context menu and keeps the author gutter and selected-line annotation.
 
 When blame is active, the editor gutter groups lines by revision. The active line also shows its revision and author inline. Hovering a decorated line shows revision, author and date. The commit message is loaded lazily for the selected revision instead of fetching log messages for every revision up front.
 
@@ -22,10 +22,11 @@ same revision are compacted into one label. A file is rendered in full unless it
 exceeds both 10,000 lines and 2,000 unique revisions; those files render the
 visible range plus at least 500 lines of padding. Edits refresh the column after
 a short pause. Edited or newly inserted lines keep a blank placeholder so the
-code column stays aligned. The column is preserved when auto-blame reloads the
-file after saving. The column is 26 editor characters wide. Hovering the column
-shows the author, full date, revision, and the commit message when it has already
-been loaded for the selected revision.
+code column stays aligned. File blame mode and the column's hidden or visible
+state are preserved when auto-blame reloads the file after saving. The column is
+26 editor characters wide. Hovering the column shows the author, full date,
+revision, and the commit message when it has already been loaded for the
+selected revision.
 
 ## Settings
 
