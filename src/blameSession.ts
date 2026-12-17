@@ -173,6 +173,17 @@ export class BlameSession implements Disposable {
     this.renderFileBlame(editor);
   }
 
+  public toggleFileBlameColumn(editor: TextEditor): void {
+    if (this.disposed || !this.fileBlameEnabled) {
+      return;
+    }
+    if (this.fileBlameColumnVisible) {
+      this.hideFileBlameColumn();
+    } else {
+      this.restoreFileBlameColumn(editor);
+    }
+  }
+
   public setFileBlameEnabled(editor: TextEditor, enabled: boolean): void {
     if (this.disposed || this.fileBlameEnabled === enabled) return;
     this.cancelFileBlameTimers();

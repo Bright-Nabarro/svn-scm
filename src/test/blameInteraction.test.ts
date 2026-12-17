@@ -965,6 +965,90 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("toggles the file blame column without clearing author gutter or selection", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/toggled-column.txt", [0], 1).editor;
+    const events: string[] = [];
+    const renderColumnValues: boolean[] = [];
+    (session as any).decorations = {
+      clearFileBlameColumn() {
+        events.push("clearFileBlameColumn");
+      },
+      clearFileBlame() {
+        events.push("clearFileBlame");
+      },
+      clearAuthorGutter() {
+        events.push("clearAuthorGutter");
+      },
+      clearGutter() {
+        events.push("clearGutter");
+      },
+      clearActive() {
+        events.push("clearActive");
+      },
+      renderFileBlame(...args: any[]) {
+        renderColumnValues.push(Boolean(args[4]));
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.renderFileBlame(target);
+      session.toggleFileBlameColumn(target);
+      assert.strictEqual(
+        session.getFileBlameHover(target.document, new Position(0, 0)),
+        undefined
+      );
+      session.toggleFileBlameColumn(target);
+
+      assert.deepStrictEqual(renderColumnValues, [true, true]);
+      assert.deepStrictEqual(events, ["clearFileBlameColumn"]);
+      assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("ignores toggling the file blame column when file blame is disabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      false,
+      true
+    );
+    const target = recordingEditor("/blame/toggle-disabled.txt", [0], 1).editor;
+    let clears = 0;
+    let renders = 0;
+    (session as any).decorations = {
+      clearFileBlameColumn() {
+        clears++;
+      },
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderFileBlame() {
+        renders++;
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.toggleFileBlameColumn(target);
+      assert.equal(clears, 0);
+      assert.equal(renders, 0);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
@@ -1114,6 +1198,46 @@ suite("Blame interaction", () => {
       opened.fire(repository);
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(calls, 2);
+    });
+
+    test("toggles the active editor's file blame column", () => {
+      const target = fullEditor("/blame/toggle-column-command.txt");
+      const toggled: TextEditor[] = [];
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        toggleFileBlameColumn(editor: TextEditor) {
+          toggled.push(editor);
+        },
+        dispose() {}
+      });
+      active = target;
+
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+
+      assert.deepStrictEqual(toggled, [target]);
+      assert.equal(
+        commandHandlers.has("svn.blame.restoreFileBlameColumn"),
+        false
+      );
+    });
+
+    test("ignores toggle file blame column for non-file editors", () => {
+      let toggled = 0;
+      const target = {
+        document: {
+          uri: Uri.parse("untitled:toggle-file-blame-column")
+        }
+      } as unknown as TextEditor;
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        toggleFileBlameColumn() {
+          toggled++;
+        },
+        dispose() {}
+      });
+      active = target;
+
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+
+      assert.equal(toggled, 0);
     });
 
     test("does not blame files scheduled for addition", async () => {

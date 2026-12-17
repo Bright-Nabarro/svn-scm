@@ -468,6 +468,11 @@
                 "title": "Toggle File Blame",
                 "category": "SVN",
                 "icon": "$(git-commit)"
+            },
+            {
+                "command": "svn.blame.toggleFileBlameColumn",
+                "title": "Toggle File Blame Column",
+                "category": "SVN"
             }
         ],
         "menus": {
@@ -714,6 +719,10 @@
                 },
                 {
                     "command": "svn.blame.toggleFile",
+                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
+                },
+                {
+                    "command": "svn.blame.toggleFileBlameColumn",
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
                 }
             ],
