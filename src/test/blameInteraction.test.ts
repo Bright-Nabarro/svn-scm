@@ -106,6 +106,16 @@ suite("Blame interaction", () => {
       .commands as Array<{
       command: string;
     }>;
+    const commandPalette = extension.packageJSON.contributes.menus
+      .commandPalette as Array<{ command: string }>;
+    assert.equal(
+      contributedCommands.some(item => item.command === "svn.blame.toggle"),
+      false
+    );
+    assert.equal(
+      commandPalette.some(item => item.command === "svn.blame.toggle"),
+      false
+    );
     assert.ok(
       contributedCommands.some(
         item => item.command === "svn.blame.toggleFileBlameColumn"
@@ -1094,6 +1104,7 @@ suite("Blame interaction", () => {
     let lookup: (
       uri: Uri
     ) => ReturnType<SourceControlManager["getRepositoryFromUri"]>;
+    const toggleBlame = () => controller.toggleActive();
 
     function stub(object: any, key: string, value: unknown) {
       const original = object[key];
@@ -1231,6 +1242,10 @@ suite("Blame interaction", () => {
       opened.fire(repository);
       await new Promise(resolve => setImmediate(resolve));
       assert.equal(calls, 2);
+    });
+
+    test("does not register the ordinary blame toggle command", () => {
+      assert.equal(commandHandlers.has("svn.blame.toggle"), false);
     });
 
     test("toggles the active editor's file blame column", () => {
@@ -1445,7 +1460,7 @@ suite("Blame interaction", () => {
       lookup = async () => ({ repository });
       active = target;
 
-      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await toggleBlame();
       const session = (controller as any).sessions.get(file) as BlameSession;
       assert.ok(session);
       assert.equal(session.isBlameEnabled(), true);
@@ -1476,7 +1491,7 @@ suite("Blame interaction", () => {
       lookup = async () => ({ repository });
       active = target;
 
-      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await toggleBlame();
       await (
         commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
       )();
@@ -1485,7 +1500,7 @@ suite("Blame interaction", () => {
       assert.equal(session.isBlameEnabled(), true);
       assert.equal(session.isFileBlameEnabled(), true);
 
-      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await toggleBlame();
       assert.equal((controller as any).sessions.get(file), session);
       assert.equal(session.isBlameEnabled(), false);
       assert.equal(session.isFileBlameEnabled(), true);
@@ -1529,13 +1544,11 @@ suite("Blame interaction", () => {
       lookup = async () => ({ repository });
       active = target;
 
-      const open = (
-        commandHandlers.get("svn.blame.toggle") as () => Promise<void>
-      )();
+      const open = toggleBlame();
       await new Promise(resolve => setImmediate(resolve));
       assert.equal((controller as any).pendingBlame.has(file), true);
 
-      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await toggleBlame();
       assert.equal((controller as any).pendingBlame.has(file), false);
 
       blame.resolve([{ line: 1, revision: "-" }]);
@@ -1592,7 +1605,7 @@ suite("Blame interaction", () => {
       lookup = async () => ({ repository });
       active = target;
 
-      await (commandHandlers.get("svn.blame.toggle") as () => Promise<void>)();
+      await toggleBlame();
       await (
         commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
       )();

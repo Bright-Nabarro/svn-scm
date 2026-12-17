@@ -266,7 +266,7 @@ suite("Activation transaction", () => {
     await new Promise(resolve => setImmediate(resolve));
     assert.ok(provider);
     assert.ok(
-      !registrations.has("svn.blame.toggle"),
+      !registrations.has("svn.blame.toggleFile"),
       "blame must not inspect the active editor before repository discovery completes"
     );
     let published = false;
@@ -282,7 +282,8 @@ suite("Activation transaction", () => {
     await activation;
     assert.ok(await manager);
     assert.equal(published, true);
-    assert.ok(registrations.has("svn.blame.toggle"));
+    assert.equal(registrations.has("svn.blame.toggle"), false);
+    assert.ok(registrations.has("svn.blame.toggleFile"));
   });
 
   for (const failAfterDiscovery of [false, true]) {

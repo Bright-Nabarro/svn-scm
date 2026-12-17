@@ -43,7 +43,6 @@ export class BlameController implements Disposable {
     this.disposables.push(
       commands.registerCommand("svn.blame.show", () => this.showActive()),
       commands.registerCommand("svn.blame.hide", () => this.hideActive()),
-      commands.registerCommand("svn.blame.toggle", () => this.toggleActive()),
       commands.registerCommand("svn.blame.toggleFile", () =>
         this.toggleFileActive()
       ),
@@ -177,7 +176,7 @@ export class BlameController implements Disposable {
     this.sessionFor(editor)?.toggleFileBlameColumn(editor);
   }
 
-  private async toggleActive(): Promise<void> {
+  public async toggleActive(): Promise<void> {
     const editor = window.activeTextEditor;
     if (!editor || editor.document.uri.scheme !== "file") return;
 
