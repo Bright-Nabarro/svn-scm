@@ -2,7 +2,7 @@
     "name": "svn-for-vscode",
     "displayName": "SVN for VSCode",
     "description": "Fast, maintained Subversion source control for VS Code",
-    "version": "0.1.0",
+    "version": "2.25.0",
     "publisher": "lin17",
     "engines": {
         "vscode": "^1.86.0"
