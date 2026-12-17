@@ -466,7 +466,8 @@
             {
                 "command": "svn.blame.toggleFile",
                 "title": "Toggle File Blame",
-                "category": "SVN"
+                "category": "SVN",
+                "icon": "$(git-commit)"
             }
         ],
         "menus": {
@@ -1070,7 +1071,7 @@
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && svnActiveEditorHasChanges && !isInDiffEditor && resourceScheme == file"
                 },
                 {
-                    "command": "svn.blame.toggle",
+                    "command": "svn.blame.toggleFile",
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && resourceScheme == file",
                     "group": "navigation"
                 }
