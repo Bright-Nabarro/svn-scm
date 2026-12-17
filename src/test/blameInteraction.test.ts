@@ -879,6 +879,92 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("restores the file blame column without clearing author gutter or selection", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/restored-column.txt", [0], 1).editor;
+    const events: string[] = [];
+    const renderColumnValues: boolean[] = [];
+    (session as any).decorations = {
+      clearFileBlameColumn() {
+        events.push("clearFileBlameColumn");
+      },
+      clearFileBlame() {
+        events.push("clearFileBlame");
+      },
+      clearAuthorGutter() {
+        events.push("clearAuthorGutter");
+      },
+      clearGutter() {
+        events.push("clearGutter");
+      },
+      clearActive() {
+        events.push("clearActive");
+      },
+      renderFileBlame(...args: any[]) {
+        renderColumnValues.push(Boolean(args[4]));
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.renderFileBlame(target);
+      session.hideFileBlameColumn();
+      assert.strictEqual(
+        session.getFileBlameHover(target.document, new Position(0, 0)),
+        undefined
+      );
+
+      session.restoreFileBlameColumn(target);
+      session.restoreFileBlameColumn(target);
+
+      assert.deepStrictEqual(renderColumnValues, [true, true]);
+      assert.deepStrictEqual(events, ["clearFileBlameColumn"]);
+      assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("ignores restoring the file blame column when file blame is disabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      false,
+      true
+    );
+    const target = recordingEditor(
+      "/blame/restore-disabled.txt",
+      [0],
+      1
+    ).editor;
+    let renders = 0;
+    (session as any).decorations = {
+      clearFileBlameColumn() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderFileBlame() {
+        renders++;
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.restoreFileBlameColumn(target);
+      assert.equal(renders, 0);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
