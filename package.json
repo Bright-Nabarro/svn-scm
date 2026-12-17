@@ -1063,6 +1063,13 @@
                     "when": "config.svn.enabled && originalResourceScheme == svn"
                 }
             ],
+            "editor/lineNumber/context": [
+                {
+                    "command": "svn.blame.toggleFileBlameColumn",
+                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && resourceScheme == file && !isInDiffEditor",
+                    "group": "9_svn"
+                }
+            ],
             "editor/title": [
                 {
                     "command": "svn.openFile",

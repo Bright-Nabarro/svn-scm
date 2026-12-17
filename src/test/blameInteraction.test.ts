@@ -3,6 +3,7 @@ import {
   commands,
   Disposable,
   EventEmitter,
+  extensions,
   Position,
   Range,
   TextEditor,
@@ -21,7 +22,7 @@ import { SvnBlameLine } from "../parser/blameParser";
 import { Repository } from "../repository";
 import { SourceControlManager } from "../source_control_manager";
 import { ISvnLogEntry, Status } from "../common/types";
-import { activeExtension } from "./testUtil";
+import { activeExtension, EXTENSION_ID } from "./testUtil";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -96,6 +97,38 @@ function recordingEditor(file: string, visibleLines: number[], lineCount = 20) {
 
 suite("Blame interaction", () => {
   suiteSetup(activeExtension);
+
+  test("contributes the toggle command to the gutter context menu", () => {
+    const extension = extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension);
+
+    const contributedCommands = extension.packageJSON.contributes
+      .commands as Array<{
+      command: string;
+    }>;
+    assert.ok(
+      contributedCommands.some(
+        item => item.command === "svn.blame.toggleFileBlameColumn"
+      )
+    );
+
+    const menu = extension.packageJSON.contributes.menus[
+      "editor/lineNumber/context"
+    ] as Array<{
+      command: string;
+      when?: string;
+      group?: string;
+    }>;
+    const item = menu.find(
+      entry => entry.command === "svn.blame.toggleFileBlameColumn"
+    );
+    assert.ok(item);
+    assert.equal(item.group, "9_svn");
+    assert.match(item.when ?? "", /config\.svn\.enabled/);
+    assert.match(item.when ?? "", /svnOpenRepositoryCount != 0/);
+    assert.match(item.when ?? "", /resourceScheme == file/);
+    assert.match(item.when ?? "", /!isInDiffEditor/);
+  });
 
   test("builds author colors during session initialization", () => {
     const session = new BlameSession({} as Repository, [
