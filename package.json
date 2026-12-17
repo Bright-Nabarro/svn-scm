@@ -458,10 +458,15 @@
                 "category": "SVN"
             },
             {
-                "command": "svn.blame.toggle",
-                "title": "Toggle Blame",
+                "command": "svn.blame.toggleFile",
+                "title": "Toggle File Blame",
                 "category": "SVN",
                 "icon": "$(git-commit)"
+            },
+            {
+                "command": "svn.blame.toggleFileBlameColumn",
+                "title": "Toggle File Blame Column",
+                "category": "SVN"
             }
         ],
         "menus": {
@@ -703,7 +708,11 @@
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
                 },
                 {
-                    "command": "svn.blame.toggle",
+                    "command": "svn.blame.toggleFile",
+                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
+                },
+                {
+                    "command": "svn.blame.toggleFileBlameColumn",
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
                 }
             ],
@@ -1044,6 +1053,13 @@
                     "when": "config.svn.enabled && originalResourceScheme == svn"
                 }
             ],
+            "editor/lineNumber/context": [
+                {
+                    "command": "svn.blame.toggleFileBlameColumn",
+                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && resourceScheme == file && !isInDiffEditor",
+                    "group": "9_svn"
+                }
+            ],
             "editor/title": [
                 {
                     "command": "svn.openFile",
@@ -1061,7 +1077,7 @@
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && svnActiveEditorHasChanges && !isInDiffEditor && resourceScheme == file"
                 },
                 {
-                    "command": "svn.blame.toggle",
+                    "command": "svn.blame.toggleFile",
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && resourceScheme == file",
                     "group": "navigation"
                 }

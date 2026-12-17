@@ -3,17 +3,26 @@ import {
   commands,
   Disposable,
   EventEmitter,
+  extensions,
+  Position,
+  Range,
   TextEditor,
   Uri,
   window,
   workspace
 } from "vscode";
 import { BlameController } from "../blameController";
+import { BLAME_AUTHOR_PALETTE } from "../blameAuthorColors";
+import {
+  BlameDecorations,
+  FILE_BLAME_AUTHOR_BAR_WIDTH_PX
+} from "../blameDecorations";
 import { BlameSession } from "../blameSession";
+import { SvnBlameLine } from "../parser/blameParser";
 import { Repository } from "../repository";
 import { SourceControlManager } from "../source_control_manager";
-import { ISvnLogEntry } from "../common/types";
-import { activeExtension } from "./testUtil";
+import { ISvnLogEntry, Status } from "../common/types";
+import { activeExtension, EXTENSION_ID } from "./testUtil";
 
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -35,8 +44,174 @@ function editor(file: string, line = 0): TextEditor {
   } as TextEditor;
 }
 
+function fullEditor(file: string, line = 0): TextEditor {
+  const range = new Range(line, 0, line, 1);
+  return {
+    document: {
+      uri: Uri.file(file),
+      version: 1,
+      isDirty: false,
+      isClosed: false,
+      lineCount: 1,
+      lineAt: () => ({ text: "x", range })
+    },
+    selection: { active: new Position(line, 0) },
+    visibleRanges: [range],
+    setDecorations() {}
+  } as unknown as TextEditor;
+}
+
+function recordingEditor(file: string, visibleLines: number[], lineCount = 20) {
+  const current = new Map<
+    unknown,
+    readonly { range?: Range; renderOptions?: unknown }[]
+  >();
+  const calls: Array<{
+    decoration: unknown;
+    ranges: readonly { range?: Range; renderOptions?: unknown }[];
+  }> = [];
+  const target = {
+    document: {
+      uri: Uri.file(file),
+      version: 1,
+      isDirty: false,
+      isClosed: false,
+      lineCount,
+      lineAt: (line: number) => ({
+        text: "x",
+        range: new Range(line, 0, line, 1)
+      })
+    },
+    selection: { active: new Position(0, 0) },
+    visibleRanges: visibleLines.map(line => new Range(line, 0, line, 1)),
+    setDecorations: (
+      decoration: unknown,
+      ranges: readonly { range?: Range; renderOptions?: unknown }[]
+    ) => {
+      current.set(decoration, ranges);
+      calls.push({ decoration, ranges });
+    }
+  } as unknown as TextEditor;
+  return { editor: target, current, calls };
+}
+
 suite("Blame interaction", () => {
   suiteSetup(activeExtension);
+
+  test("contributes the toggle command to the gutter context menu", () => {
+    const extension = extensions.getExtension(EXTENSION_ID);
+    assert.ok(extension);
+
+    const contributedCommands = extension.packageJSON.contributes
+      .commands as Array<{
+      command: string;
+    }>;
+    const commandPalette = extension.packageJSON.contributes.menus
+      .commandPalette as Array<{ command: string }>;
+    assert.equal(
+      contributedCommands.some(item => item.command === "svn.blame.toggle"),
+      false
+    );
+    assert.equal(
+      commandPalette.some(item => item.command === "svn.blame.toggle"),
+      false
+    );
+    assert.ok(
+      contributedCommands.some(
+        item => item.command === "svn.blame.toggleFileBlameColumn"
+      )
+    );
+
+    const menu = extension.packageJSON.contributes.menus[
+      "editor/lineNumber/context"
+    ] as Array<{
+      command: string;
+      when?: string;
+      group?: string;
+    }>;
+    const item = menu.find(
+      entry => entry.command === "svn.blame.toggleFileBlameColumn"
+    );
+    assert.ok(item);
+    assert.equal(item.group, "9_svn");
+    assert.match(item.when ?? "", /config\.svn\.enabled/);
+    assert.match(item.when ?? "", /svnOpenRepositoryCount != 0/);
+    assert.match(item.when ?? "", /resourceScheme == file/);
+    assert.match(item.when ?? "", /!isInDiffEditor/);
+  });
+
+  test("builds author colors during session initialization", () => {
+    const session = new BlameSession({} as Repository, [
+      {
+        line: 1,
+        revision: "1",
+        author: "alice",
+        date: "2025-01-01T00:00:00Z"
+      },
+      {
+        line: 2,
+        revision: "2",
+        author: "bob",
+        date: "2025-01-02T00:00:00Z"
+      },
+      {
+        line: 3,
+        revision: "3",
+        author: "alice",
+        date: "2025-01-03T00:00:00Z"
+      }
+    ]);
+
+    try {
+      assert.deepStrictEqual(
+        [...session.getAuthorColors()],
+        [
+          ["alice", BLAME_AUTHOR_PALETTE[0]],
+          ["bob", BLAME_AUTHOR_PALETTE[1]]
+        ]
+      );
+      assert.strictEqual((session as any).uniqueRevisionCount, 3);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("passes session author colors when rendering file blame", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "2", author: "bob" }
+      ],
+      true,
+      false
+    );
+    const target = recordingEditor(
+      "/blame/author-colors-render.txt",
+      [0]
+    ).editor;
+    const calls: Array<ReadonlyMap<string, string> | undefined> = [];
+    (session as any).decorations = {
+      renderFileBlame(...args: any[]) {
+        calls.push(args[3] as ReadonlyMap<string, string> | undefined);
+      },
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      renderGutter() {},
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+
+    try {
+      session.renderFileBlame(target);
+      assert.equal(calls.length, 1);
+      assert.strictEqual(calls[0]?.get("alice"), BLAME_AUTHOR_PALETTE[0]);
+      assert.strictEqual(calls[0]?.get("bob"), BLAME_AUTHOR_PALETTE[1]);
+    } finally {
+      session.dispose();
+    }
+  });
 
   test("shares a pending revision lookup and decorates the latest selection", async () => {
     const log = deferred<ISvnLogEntry | undefined>();
@@ -53,11 +228,15 @@ suite("Blame interaction", () => {
       [
         { line: 1, revision: "7" },
         { line: 2, revision: "7" }
-      ]
+      ],
+      false,
+      true
     );
     const rendered: Array<[number, string | undefined]> = [];
     (session as any).decorations = {
       clearActive() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
       renderGutter() {},
       dispose() {},
       renderActive: (target: TextEditor, _blame: unknown, message?: string) => {
@@ -100,10 +279,14 @@ suite("Blame interaction", () => {
       [
         { line: 1, revision: "7" },
         { line: 2, revision: "8" }
-      ]
+      ],
+      false,
+      true
     );
     (session as any).decorations = {
       clearActive() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
       renderActive() {},
       renderGutter() {},
       dispose() {}
@@ -124,14 +307,668 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("keeps placeholders for edited and new lines in the file blame column", () => {
+    const {
+      editor: target,
+      current,
+      calls
+    } = recordingEditor("/blame/column.txt", [0], 3);
+    const decorations = new BlameDecorations();
+    try {
+      const lines: SvnBlameLine[] = [
+        { line: 1, revision: "1" },
+        { line: 3, revision: "1" }
+      ];
+      decorations.renderFileBlame(target, lines, true);
+
+      const nonEmpty = [...current.values()].filter(
+        ranges => ranges.length > 0
+      );
+      assert.equal(nonEmpty.length, 2);
+      const lineNumbers = (
+        ranges: readonly { range?: Range; renderOptions?: unknown }[]
+      ) =>
+        ranges.map(item =>
+          item instanceof Range ? item.start.line : item.range!.start.line
+        );
+      assert.deepStrictEqual(
+        [...new Set(nonEmpty.flatMap(lineNumbers))].sort((a, b) => a - b),
+        [0, 1, 2]
+      );
+      const leader = nonEmpty.find(ranges => ranges[0].renderOptions);
+      assert.ok(leader);
+      assert.deepStrictEqual(
+        leader.map(item => item.range!.start.line),
+        [0, 2]
+      );
+      const last = calls[calls.length - 1];
+      assert.equal(last.ranges.length, 1);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("renders author color bars in a separate gutter", () => {
+    const definitions: Array<{
+      before?: { width?: string; textDecoration?: string };
+      gutterIconPath?: Uri;
+      gutterIconSize?: string;
+    }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(
+        options as {
+          before?: { width?: string; textDecoration?: string };
+          gutterIconPath?: Uri;
+          gutterIconSize?: string;
+        }
+      );
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/gutter-colors.txt", [0, 1], 2);
+    try {
+      decorations.renderAuthorColorGutter(
+        target.editor,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "2", author: "bob" }
+        ],
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const gutterTypes = definitions.filter(
+        definition => definition.gutterIconPath
+      );
+      assert.equal(gutterTypes.length, 2);
+      const icons = gutterTypes.map(definition =>
+        decodeURIComponent(definition.gutterIconPath!.toString())
+      );
+      for (const icon of icons) {
+        assert.match(icon, /<rect /);
+        assert.doesNotMatch(icon, /<circle /);
+        assert.match(icon, /fill-opacity="0\.6"/);
+        assert.match(
+          icon,
+          new RegExp(`width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}"`)
+        );
+      }
+      assert.ok(icons.some(icon => icon.includes("rgb(17,34,51)")));
+      assert.ok(icons.some(icon => icon.includes("rgb(68,85,102)")));
+      assert.ok(
+        gutterTypes.every(definition => definition.gutterIconSize === "contain")
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("renders the separate author gutter with file blame", () => {
+    const definitions: Array<{
+      before?: { width?: string };
+      gutterIconPath?: Uri;
+    }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(
+        options as {
+          before?: { width?: string };
+          gutterIconPath?: Uri;
+        }
+      );
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/file-blame-gutter.txt", [0, 1], 2);
+    try {
+      decorations.renderFileBlame(
+        target.editor,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "2", author: "bob" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const gutterTypes = definitions.filter(
+        definition => definition.gutterIconPath
+      );
+      const columnTypes = definitions.filter(
+        definition => !definition.gutterIconPath
+      );
+      assert.equal(gutterTypes.length, 2);
+      assert.equal(columnTypes.length, 2);
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("hides only the file blame column while keeping the author gutter", () => {
+    const created: Array<{
+      options: { before?: { width?: string }; gutterIconPath?: Uri };
+      disposed: boolean;
+    }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      const entry = {
+        options: options as {
+          before?: { width?: string };
+          gutterIconPath?: Uri;
+        },
+        disposed: false
+      };
+      const decoration = {
+        dispose() {
+          entry.disposed = true;
+        }
+      };
+      created.push(entry);
+      return decoration;
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/hide-file-blame-column.txt", [0], 1);
+    const lines: SvnBlameLine[] = [{ line: 1, revision: "1", author: "alice" }];
+    const colors = new Map([["alice", "#112233"]]);
+    try {
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      const columnTypes = created.filter(item => !item.options.gutterIconPath);
+      const gutterTypes = created.filter(item => item.options.gutterIconPath);
+      assert.equal(columnTypes.length, 2);
+      assert.equal(gutterTypes.length, 1);
+
+      const callsBeforeHide = target.calls.length;
+      decorations.renderFileBlame(target.editor, lines, true, colors, false);
+
+      assert.ok(columnTypes.every(item => item.disposed));
+      assert.ok(gutterTypes.every(item => !item.disposed));
+      const hideCalls = target.calls.slice(callsBeforeHide);
+      assert.ok(hideCalls.length > 0);
+      assert.ok(
+        hideCalls.every(call =>
+          call.ranges.every(range => range instanceof Range)
+        )
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("renders author gutter across the full document in full file blame mode", () => {
+    const { editor: target, calls } = recordingEditor(
+      "/blame/gutter-full-document.txt",
+      [0],
+      500
+    );
+    const decorations = new BlameDecorations();
+    try {
+      decorations.renderFileBlame(
+        target,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 400, revision: "2", author: "bob" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const gutterLines = calls
+        .flatMap(call => call.ranges)
+        .filter(item => item instanceof Range)
+        .map(item => item.start.line + 1);
+      assert.deepStrictEqual(
+        gutterLines.sort((a, b) => a - b),
+        [1, 400]
+      );
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("renders author color backgrounds behind file blame text", () => {
+    const { editor: target, calls } = recordingEditor(
+      "/blame/file-blame-background.txt",
+      [0],
+      5
+    );
+    const decorations = new BlameDecorations();
+    try {
+      decorations.renderFileBlame(
+        target,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "1", author: "alice" },
+          { line: 3, revision: "2", author: "bob" },
+          { line: 5, revision: "3", author: "alice" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      const items = calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => {
+          const before = (
+            item as {
+              renderOptions?: { before?: { backgroundColor?: string } };
+            }
+          ).renderOptions?.before;
+          return {
+            line: item.range!.start.line + 1,
+            backgroundColor: before?.backgroundColor
+          };
+        });
+      items.sort((left, right) => left.line - right.line);
+      assert.deepStrictEqual(items, [
+        { line: 1, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 2, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 3, backgroundColor: "rgba(68, 85, 102, 0.2)" },
+        { line: 4, backgroundColor: "transparent" },
+        { line: 5, backgroundColor: "rgba(17, 34, 51, 0.2)" }
+      ]);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("keeps the original revision circles in the blame gutter", () => {
+    const definitions: Array<{ gutterIconPath?: Uri }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(options as { gutterIconPath?: Uri });
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/original-gutter.txt", [0], 1);
+    try {
+      decorations.renderGutter(
+        target.editor,
+        [{ line: 1, revision: "1" }],
+        new Map()
+      );
+      assert.equal(definitions.length, 1);
+      const icon = decodeURIComponent(
+        definitions[0].gutterIconPath?.toString() ?? ""
+      );
+      assert.match(icon, /<circle /);
+      assert.doesNotMatch(icon, /<rect /);
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("tracks gutter revisions per editor", () => {
+    const first = recordingEditor("/blame/shared.txt", [0]);
+    const second = recordingEditor("/blame/shared.txt", [0]);
+    const decorations = new BlameDecorations();
+    try {
+      const lines: SvnBlameLine[] = [
+        { line: 1, revision: "1" },
+        { line: 2, revision: "2" }
+      ];
+      decorations.renderGutter(first.editor, lines, new Map());
+      decorations.renderGutter(second.editor, lines, new Map());
+
+      (second.editor as any).visibleRanges = [new Range(2, 0, 2, 1)];
+      decorations.renderGutter(
+        second.editor,
+        [{ line: 3, revision: "3" }],
+        new Map()
+      );
+
+      (first.editor as any).visibleRanges = [new Range(3, 0, 3, 1)];
+      decorations.renderGutter(
+        first.editor,
+        [{ line: 4, revision: "4" }],
+        new Map()
+      );
+
+      const nonEmpty = [...first.current.values()].filter(
+        ranges => ranges.length > 0
+      );
+      assert.equal(nonEmpty.length, 1);
+      assert.equal(nonEmpty[0].length, 1);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("skips viewport file blame rendering without visible ranges", () => {
+    const session = new BlameSession({} as Repository, [], true, false);
+    (session as any).revisions = new Set(
+      Array.from({ length: 2001 }, (_, index) => String(index))
+    );
+    const target = recordingEditor("/blame/empty-viewport.txt", [], 10001);
+    let renders = 0;
+    (session as any).decorations = {
+      renderFileBlame() {
+        renders++;
+      },
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      renderGutter() {},
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.renderFileBlame(target.editor);
+      assert.equal(renders, 0);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("skips gutter rendering while file blame is enabled and restores it when disabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/file-blame-no-gutter.txt", [0], 1);
+    const events: string[] = [];
+    (session as any).decorations = {
+      renderFileBlame() {
+        events.push("renderFileBlame");
+      },
+      clearFileBlame() {
+        events.push("clearFileBlame");
+      },
+      clearAuthorGutter() {},
+      renderGutter() {
+        events.push("renderGutter");
+      },
+      clearGutter() {
+        events.push("clearGutter");
+      },
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.render(target.editor);
+      session.renderGutter(target.editor);
+      assert.deepStrictEqual(events, ["renderFileBlame"]);
+
+      session.setFileBlameEnabled(target.editor, false);
+      assert.deepStrictEqual(events, ["renderFileBlame", "clearFileBlame"]);
+
+      session.setBlameEnabled(target.editor, true);
+      assert.deepStrictEqual(events, [
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter"
+      ]);
+
+      session.setFileBlameEnabled(target.editor, true);
+      assert.deepStrictEqual(events, [
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter",
+        "clearGutter",
+        "renderFileBlame"
+      ]);
+
+      session.setFileBlameEnabled(target.editor, false);
+      assert.deepStrictEqual(events, [
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter",
+        "clearGutter",
+        "renderFileBlame",
+        "clearFileBlame",
+        "renderGutter"
+      ]);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("refreshes selection while either blame mode is enabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-" }],
+      false,
+      false
+    );
+    const target = recordingEditor("/blame/selection.txt", [0], 1);
+    let selections = 0;
+    (session as any).decorations = {
+      renderFileBlame() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      renderGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderActive() {},
+      dispose() {}
+    };
+    (session as any).select = async () => {
+      selections++;
+    };
+    try {
+      session.setBlameEnabled(target.editor, true);
+      assert.equal(selections, 1);
+
+      session.setFileBlameEnabled(target.editor, true);
+      assert.equal(selections, 2);
+
+      session.setBlameEnabled(target.editor, false);
+      assert.equal(selections, 3);
+
+      session.setFileBlameEnabled(target.editor, false);
+      assert.equal(selections, 3);
+
+      session.setFileBlameEnabled(target.editor, true);
+      assert.equal(selections, 4);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("renders the selected line annotation while file blame is enabled", async () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/file-selection.txt", [0], 1);
+    let activeRenders = 0;
+    (session as any).decorations = {
+      renderFileBlame() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      renderGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderActive() {
+        activeRenders++;
+      },
+      dispose() {}
+    };
+    try {
+      await session.select(target.editor);
+      assert.equal(activeRenders, 1);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("keeps the column hidden across renders and resets it when file blame is re-enabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/hidden-column.txt", [0], 1).editor;
+    const renderColumnValues: boolean[] = [];
+    (session as any).decorations = {
+      clearFileBlameColumn() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderFileBlame(...args: any[]) {
+        renderColumnValues.push(Boolean(args[4]));
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
+      session.toggleFileBlameColumn(target);
+      assert.strictEqual(
+        session.getFileBlameHover(target.document, new Position(0, 0)),
+        undefined
+      );
+
+      session.renderFileBlame(target);
+      assert.deepStrictEqual(renderColumnValues, [false]);
+
+      session.setFileBlameEnabled(target, false);
+      session.setFileBlameEnabled(target, true);
+      assert.equal(renderColumnValues[renderColumnValues.length - 1], true);
+      assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("toggles the file blame column without clearing author gutter or selection", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/toggled-column.txt", [0], 1).editor;
+    const events: string[] = [];
+    const renderColumnValues: boolean[] = [];
+    (session as any).decorations = {
+      clearFileBlameColumn() {
+        events.push("clearFileBlameColumn");
+      },
+      clearFileBlame() {
+        events.push("clearFileBlame");
+      },
+      clearAuthorGutter() {
+        events.push("clearAuthorGutter");
+      },
+      clearGutter() {
+        events.push("clearGutter");
+      },
+      clearActive() {
+        events.push("clearActive");
+      },
+      renderFileBlame(...args: any[]) {
+        renderColumnValues.push(Boolean(args[4]));
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.renderFileBlame(target);
+      session.toggleFileBlameColumn(target);
+      assert.strictEqual(
+        session.getFileBlameHover(target.document, new Position(0, 0)),
+        undefined
+      );
+      session.toggleFileBlameColumn(target);
+
+      assert.deepStrictEqual(renderColumnValues, [true, true]);
+      assert.deepStrictEqual(events, ["clearFileBlameColumn"]);
+      assert.ok(session.getFileBlameHover(target.document, new Position(0, 0)));
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("ignores toggling the file blame column when file blame is disabled", () => {
+    const session = new BlameSession(
+      {} as Repository,
+      [{ line: 1, revision: "-", author: "alice" }],
+      false,
+      true
+    );
+    const target = recordingEditor("/blame/toggle-disabled.txt", [0], 1).editor;
+    let clears = 0;
+    let renders = 0;
+    (session as any).decorations = {
+      clearFileBlameColumn() {
+        clears++;
+      },
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      clearGutter() {},
+      clearActive() {},
+      renderFileBlame() {
+        renders++;
+      },
+      renderGutter() {},
+      renderActive() {},
+      dispose() {}
+    };
+    try {
+      session.toggleFileBlameColumn(target);
+      assert.equal(clears, 0);
+      assert.equal(renders, 0);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
     const closed = new EventEmitter<Repository>();
     const listeners = new Map<string, (event: any) => void>();
+    const commandHandlers = new Map<string, (...args: any[]) => unknown>();
+    const informationMessages: string[] = [];
     let controller: BlameController;
     let active: TextEditor | undefined;
-    let lookup: (uri: Uri) => Promise<Repository | undefined>;
+    let visibleEditors: TextEditor[] = [];
+    let lookup: (
+      uri: Uri
+    ) => ReturnType<SourceControlManager["getRepositoryFromUri"]>;
+    const toggleBlame = () => controller.toggleActive();
+    const waitForReplacementSession = async (
+      file: string,
+      previous: BlameSession
+    ): Promise<BlameSession> => {
+      let current = (controller as any).sessions.get(file) as
+        BlameSession | undefined;
+      for (let index = 0; index < 20; index++) {
+        if (current && current !== previous) return current;
+        await new Promise(resolve => setImmediate(resolve));
+        current = (controller as any).sessions.get(file) as
+          BlameSession | undefined;
+      }
+      assert.ok(current);
+      assert.notStrictEqual(current, previous);
+      return current;
+    };
 
     function stub(object: any, key: string, value: unknown) {
       const original = object[key];
@@ -143,8 +980,18 @@ suite("Blame interaction", () => {
 
     setup(() => {
       active = undefined;
-      lookup = async () => undefined;
-      stub(commands, "registerCommand", () => new Disposable(() => {}));
+      visibleEditors = [];
+      lookup = async () => null;
+      commandHandlers.clear();
+      informationMessages.length = 0;
+      stub(
+        commands,
+        "registerCommand",
+        (name: string, handler: (...args: any[]) => unknown) => {
+          commandHandlers.set(name, handler);
+          return new Disposable(() => commandHandlers.delete(name));
+        }
+      );
       const descriptor = Object.getOwnPropertyDescriptor(
         window,
         "activeTextEditor"
@@ -156,9 +1003,24 @@ suite("Blame interaction", () => {
       restores.push(() =>
         Object.defineProperty(window, "activeTextEditor", descriptor)
       );
+      const visibleDescriptor = Object.getOwnPropertyDescriptor(
+        window,
+        "visibleTextEditors"
+      )!;
+      Object.defineProperty(window, "visibleTextEditors", {
+        configurable: true,
+        get: () => visibleEditors
+      });
+      restores.push(() =>
+        Object.defineProperty(window, "visibleTextEditors", visibleDescriptor)
+      );
       stub(workspace, "getConfiguration", () => ({
         get: (key: string) => key === "blame.auto"
       }));
+      stub(window, "showInformationMessage", (message: string) => {
+        informationMessages.push(message);
+        return Promise.resolve(undefined);
+      });
       for (const [object, keys] of [
         [
           window,
@@ -215,6 +1077,7 @@ suite("Blame interaction", () => {
           return pending;
         },
         initialStatusSettled: status.promise,
+        getResourceFromFile: () => undefined,
         blame: async () => {
           calls++;
           return [];
@@ -222,7 +1085,7 @@ suite("Blame interaction", () => {
       } as unknown as Repository;
       lookup = async () => {
         lookups++;
-        return pending ? repository : undefined;
+        return pending ? { repository } : null;
       };
       active = editor("/blame/unversioned.txt");
       opened.fire(repository);
@@ -240,12 +1103,13 @@ suite("Blame interaction", () => {
     test("restarts auto-blame for the active file after repository reopen", async () => {
       let calls = 0;
       const repository = {
+        getResourceFromFile: () => undefined,
         blame: async () => {
           calls++;
           return [];
         }
       } as unknown as Repository;
-      lookup = async () => repository;
+      lookup = async () => ({ repository });
       active = editor("/blame/versioned.txt");
       opened.fire(repository);
       await new Promise(resolve => setImmediate(resolve));
@@ -256,12 +1120,457 @@ suite("Blame interaction", () => {
       assert.equal(calls, 2);
     });
 
-    test("debounces each editor and cancels pending work on close and disposal", async () => {
+    test("does not register removed blame toggle commands", () => {
+      assert.equal(commandHandlers.has("svn.blame.toggle"), false);
+      assert.equal(
+        commandHandlers.has("svn.blame.restoreFileBlameColumn"),
+        false
+      );
+    });
+
+    test("toggles the active editor's file blame column", () => {
+      const target = fullEditor("/blame/toggle-column-command.txt");
+      const toggled: TextEditor[] = [];
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        toggleFileBlameColumn(editor: TextEditor) {
+          toggled.push(editor);
+        },
+        dispose() {}
+      });
+      active = target;
+
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+
+      assert.deepStrictEqual(toggled, [target]);
+    });
+
+    test("routes the gutter menu command to the clicked editor", () => {
+      const activeTarget = fullEditor("/blame/active-column.txt");
+      const clickedTarget = fullEditor("/blame/clicked-column.txt");
+      const toggled: TextEditor[] = [];
+      (controller as any).sessions.set(clickedTarget.document.uri.fsPath, {
+        toggleFileBlameColumn(editor: TextEditor) {
+          toggled.push(editor);
+        },
+        dispose() {}
+      });
+      active = activeTarget;
+      visibleEditors = [activeTarget, clickedTarget];
+
+      (
+        commandHandlers.get("svn.blame.toggleFileBlameColumn") as (arg: {
+          uri: Uri;
+        }) => void
+      )({ uri: clickedTarget.document.uri });
+
+      assert.deepStrictEqual(toggled, [clickedTarget]);
+    });
+
+    test("renders the column toggle in sibling editors of the same document", () => {
+      const first = fullEditor("/blame/shared-column.txt");
+      const second = fullEditor("/blame/shared-column.txt");
+      const events: string[] = [];
+      (controller as any).sessions.set(first.document.uri.fsPath, {
+        toggleFileBlameColumn(editor: TextEditor) {
+          events.push(editor === first ? "toggle-first" : "toggle-other");
+        },
+        renderFileBlame(editor: TextEditor) {
+          events.push(editor === second ? "render-second" : "render-first");
+        },
+        dispose() {}
+      });
+      active = first;
+      visibleEditors = [first, second];
+
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+
+      assert.deepStrictEqual(events, ["toggle-first", "render-second"]);
+    });
+
+    test("ignores toggle file blame column for non-file editors", () => {
+      let toggled = 0;
+      const target = {
+        document: {
+          uri: Uri.parse("untitled:toggle-file-blame-column")
+        }
+      } as unknown as TextEditor;
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        toggleFileBlameColumn() {
+          toggled++;
+        },
+        dispose() {}
+      });
+      active = target;
+
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+
+      assert.equal(toggled, 0);
+    });
+
+    test("does not blame files scheduled for addition", async () => {
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({
+        repository,
+        resource: { type: Status.ADDED } as any
+      });
+      const target = fullEditor("/blame/added.txt");
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+
+      assert.equal(blameCalls, 0);
+      assert.equal(
+        (controller as any).sessions.has(target.document.uri.fsPath),
+        false
+      );
+      assert.equal(informationMessages.length, 1);
+      assert.match(informationMessages[0], /Commit the file first/);
+    });
+
+    test("still blames modified files with a known resource", async () => {
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({
+        repository,
+        resource: { type: Status.MODIFIED } as any
+      });
+      active = fullEditor("/blame/modified.txt");
+
+      await (commandHandlers.get("svn.blame.show") as () => Promise<void>)();
+
+      assert.equal(blameCalls, 1);
+      assert.equal(
+        (controller as any).sessions.has(active.document.uri.fsPath),
+        true
+      );
+    });
+
+    test("waits for initial status before checking an added file", async () => {
+      const status = deferred<void>();
+      let pending = true;
+      let settled = false;
+      let blameCalls = 0;
+      const repository = {
+        get isInitialStatusPending() {
+          return pending;
+        },
+        initialStatusSettled: status.promise,
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [];
+        }
+      } as unknown as Repository;
+      lookup = async () =>
+        pending || !settled
+          ? { repository }
+          : { repository, resource: { type: Status.ADDED } as any };
+      const target = fullEditor("/blame/added-pending.txt");
+      active = target;
+
+      const command = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(blameCalls, 0);
+      assert.equal(
+        (controller as any).pendingBlame.has(target.document.uri.fsPath),
+        true
+      );
+
+      pending = false;
+      settled = true;
+      status.resolve();
+      await command;
+
+      assert.equal(blameCalls, 0);
+      assert.equal(
+        (controller as any).sessions.has(target.document.uri.fsPath),
+        false
+      );
+      assert.equal(informationMessages.length, 1);
+      assert.match(informationMessages[0], /Commit the file first/);
+    });
+
+    test("applies a file blame toggle requested while blame is pending", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      let calls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          calls++;
+          return blame.promise;
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      const target = fullEditor("/blame/pending-file.txt");
+      const file = target.document.uri.fsPath;
+      active = target;
+
+      const show = (
+        commandHandlers.get("svn.blame.show") as () => Promise<void>
+      )();
+      const toggle = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      blame.resolve([{ line: 1, revision: "-" }]);
+      await Promise.all([show, toggle]);
+
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(calls, 1);
+      assert.equal(session.isFileBlameEnabled(), true);
+    });
+
+    test("closes a file blame only session without leaving ordinary blame enabled", async () => {
+      const target = fullEditor("/blame/file-only.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).sessions.has(file), false);
+      assert.equal(blameCalls, 1);
+    });
+
+    test("preserves ordinary blame across file blame toggles", async () => {
+      const target = fullEditor("/blame/both.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await toggleBlame();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isBlameEnabled(), true);
+      assert.equal(session.isFileBlameEnabled(), false);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).sessions.get(file), session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), true);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).sessions.get(file), session);
+      assert.equal(session.isFileBlameEnabled(), false);
+      assert.equal(session.isBlameEnabled(), true);
+    });
+
+    test("preserves file blame when ordinary blame is turned off", async () => {
+      const target = fullEditor("/blame/ordinary-off.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await toggleBlame();
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isBlameEnabled(), true);
+      assert.equal(session.isFileBlameEnabled(), true);
+
+      await toggleBlame();
+      assert.equal((controller as any).sessions.get(file), session);
+      assert.equal(session.isBlameEnabled(), false);
+      assert.equal(session.isFileBlameEnabled(), true);
+    });
+
+    test("cancels a pending file blame request when file blame is toggled off", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const target = fullEditor("/blame/cancel-file.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      const open = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal((controller as any).pendingBlame.has(file), false);
+
+      blame.resolve([{ line: 1, revision: "-" }]);
+      await open;
+      assert.equal((controller as any).sessions.has(file), false);
+    });
+
+    test("cancels a pending ordinary blame request when blame is toggled off", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const target = fullEditor("/blame/cancel-ordinary.txt");
+      const file = target.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      const open = toggleBlame();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      await toggleBlame();
+      assert.equal((controller as any).pendingBlame.has(file), false);
+
+      blame.resolve([{ line: 1, revision: "-" }]);
+      await open;
+      assert.equal((controller as any).sessions.has(file), false);
+    });
+
+    test("preserves the file blame column when auto blame restarts on save", async () => {
+      const target = fullEditor("/blame/save.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+      assert.equal(first.isFileBlameEnabled(), true);
+
+      listeners.get("onDidSaveTextDocument")!(target.document);
+      const second = await waitForReplacementSession(file, first);
+      assert.equal(blameCalls, 2);
+      assert.equal(second.isFileBlameEnabled(), true);
+    });
+
+    test("preserves a hidden file blame column when auto blame restarts on save", async () => {
+      const target = fullEditor("/blame/save-hidden-column.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+      (commandHandlers.get("svn.blame.toggleFileBlameColumn") as () => void)();
+      assert.equal(first.isFileBlameColumnVisible(), false);
+
+      listeners.get("onDidSaveTextDocument")!(target.document);
+      const second = await waitForReplacementSession(file, first);
+
+      assert.equal(blameCalls, 2);
+      assert.equal(second.isFileBlameEnabled(), true);
+      assert.equal(second.isFileBlameColumnVisible(), false);
+    });
+
+    test("preserves both blame modes when auto blame restarts on save", async () => {
+      const target = fullEditor("/blame/save-both.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+
+      await toggleBlame();
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+
+      listeners.get("onDidSaveTextDocument")!(target.document);
+      const second = await waitForReplacementSession(file, first);
+      assert.equal(blameCalls, 2);
+      assert.equal(second.isBlameEnabled(), true);
+      assert.equal(second.isFileBlameEnabled(), true);
+    });
+
+    test("updates file blame immediately and debounces gutter and selection", async () => {
       const targets = [editor("/blame/one.txt"), editor("/blame/two.txt")];
-      const counts = targets.map(() => ({ render: 0, select: 0 }));
+      const counts = targets.map(() => ({
+        fileBlame: 0,
+        gutter: 0,
+        select: 0
+      }));
       targets.forEach((target, i) =>
         (controller as any).sessions.set(target.document.uri.fsPath, {
-          render: () => counts[i].render++,
+          renderFileBlame: () => counts[i].fileBlame++,
+          renderGutter: () => counts[i].gutter++,
           select: () => counts[i].select++,
           dispose() {}
         })
@@ -278,18 +1587,26 @@ suite("Blame interaction", () => {
           }
       };
       fire();
+      assert.deepStrictEqual(counts, [
+        { fileBlame: 3, gutter: 0, select: 0 },
+        { fileBlame: 3, gutter: 0, select: 0 }
+      ]);
       await new Promise(resolve => setTimeout(resolve, 110));
       assert.deepStrictEqual(counts, [
-        { render: 1, select: 1 },
-        { render: 1, select: 1 }
+        { fileBlame: 3, gutter: 1, select: 1 },
+        { fileBlame: 3, gutter: 1, select: 1 }
       ]);
       fire();
+      assert.deepStrictEqual(counts, [
+        { fileBlame: 6, gutter: 1, select: 1 },
+        { fileBlame: 6, gutter: 1, select: 1 }
+      ]);
       listeners.get("onDidCloseTextDocument")!(targets[0].document);
       controller.dispose();
       await new Promise(resolve => setTimeout(resolve, 110));
       assert.deepStrictEqual(counts, [
-        { render: 1, select: 1 },
-        { render: 1, select: 1 }
+        { fileBlame: 6, gutter: 1, select: 1 },
+        { fileBlame: 6, gutter: 1, select: 1 }
       ]);
     });
   });

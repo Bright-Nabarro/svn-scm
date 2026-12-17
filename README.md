@@ -21,6 +21,8 @@ large working copies and multi-root workspaces.
 - Repository, file, and branch history, including cancellable text-log search.
 - Incoming-change inspection, selective update, changelists, externals, and
   nested working-copy support.
+- Per-line SVN blame with an inline current-line annotation, author-colored
+  gutter bars, and a toggleable left-side file blame column.
 - Quick diffs, gutter decorations, status bar actions, patches, branching,
   switching, cleanup, revert, and commit workflows.
 
@@ -82,6 +84,16 @@ notification or by closing that document.
 Remote status checks may contact the server and run only when requested or when
 remote polling is enabled. Incoming changes can be inspected and updated from
 the repository tree.
+
+### View blame
+
+Open a saved, versioned file and run **SVN: Show Blame** for the revision gutter
+and inline current-line annotation. Run **SVN: Toggle File Blame** to add the
+left-side author/revision column and author-colored gutter bars.
+
+Use **SVN: Toggle File Blame Column**, or right-click the line-number/gutter
+area, to hide or restore only the column while keeping the author gutter and
+selected-line annotation. See [SVN blame](docs/blame.md) for details.
 
 ### Work with large working copies
 
@@ -150,8 +162,6 @@ validation, and settings that require a refresh or reload.
 
 - The extension requires an existing local SVN installation; it does not bundle
   an SVN client.
-- Blame annotations are not included. Use a dedicated extension such as
-  [blamer-vs](https://marketplace.visualstudio.com/items?itemName=beaugust.blamer-vs).
 - GitHub-installed VSIX files do not update automatically through Marketplace.
 
 ## Feedback and contributing

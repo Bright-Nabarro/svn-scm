@@ -1,197 +1,137 @@
 # Architecture
 
-## Overview
-
-The extension is an adapter between VS Code's Source Control API and the local
-Subversion command-line client. It does not implement the SVN protocol and does
-not include an SVN binary.
-
-The companion [design principles](design-principles.md) explain why these
-boundaries exist and define the guardrails for changing them.
+## 整体架构
 
 ```mermaid
-flowchart TD
-    VS[VS Code extension host] --> EXT[extension.ts]
-    EXT --> SCM[SourceControlManager]
-    SCM --> WC[SCM provider per physical working copy]
-    WC --> REPO[Repository per opened workspace scope]
-    REPO --> OPS[Operations and commands]
-    OPS --> SVN[Svn process wrapper]
-    SVN --> CLI[Local svn executable]
-    REPO --> UI[SCM groups, status bars, and views]
+flowchart TB
+    VS["VS Code Extension Host"]
+
+    subgraph INIT["① 插件初始化层"]
+        EXT["extension.ts<br/>插件入口、依赖组装、生命周期管理"]
+        FIND["SvnFinder<br/>查找 SVN 可执行文件"]
+        CONFIG["Configuration<br/>配置管理"]
+    end
+
+    subgraph UI["② VS Code 交互层"]
+        CMD["Commands<br/>Add / Commit / Update / Revert"]
+        SCMUI["Source Control<br/>待提交文件、冲突、暂存"]
+        HISTORY["HistoryView<br/>提交历史、文件历史"]
+        BLAME["BlameController<br/>行注释、左侧信息列"]
+        DIFF["FileSystemProvider<br/>Diff、历史版本文件"]
+        BAR["StatusBar / Contexts<br/>状态栏、菜单可用性"]
+    end
+
+    subgraph MANAGER["③ 工作副本管理层"]
+        SCM["SourceControlManager<br/>工作副本发现、路由、生命周期"]
+        REG["RepositoryRegistry<br/>仓库注册与路径匹配"]
+        WC["WorkingCopySourceControl<br/>每个物理工作副本一个 SCM Provider"]
+    end
+
+    subgraph BUSINESS["④ 业务层"]
+        REPO["Repository<br/>管理单个工作区范围内的 SVN 操作与状态"]
+        OP["Operations<br/>操作并发与调度"]
+        WATCH["Watchers<br/>文件及 SVN 元数据监听"]
+        INC["IncrementalStatus<br/>增量状态刷新"]
+        SNAP["StatusSnapshot<br/>启动状态快照"]
+        STAGE["StagingCoordinator<br/>暂存管理"]
+        RESOURCE["Resource<br/>文件状态与展示模型"]
+    end
+
+    subgraph DRIVER["⑤ SVN 命令封装层"]
+        SVNREPO["svnRepository.ts · BaseRepository<br/>组装具体 SVN 命令"]
+        PARSER["Parser<br/>解析 XML、日志、Blame"]
+        SVN["Svn<br/>执行命令、编码、日志、错误处理"]
+        PROCESS["svnProcess.ts<br/>子进程管理、取消"]
+    end
+
+    subgraph SYSTEM["⑥ 外部系统"]
+        CLI["本地 SVN 命令行"]
+        DISK["本地工作副本 / .svn"]
+        SERVER["远程 SVN Server"]
+    end
+
+    VS --> EXT
+    EXT --> FIND
+    EXT --> CONFIG
+    EXT --> SCM
+    EXT --> UI
+
+    CMD --> SCM
+    HISTORY --> SCM
+    BLAME --> SCM
+    DIFF --> SCM
+    BAR --> SCM
+
+    SCM --> REG
+    SCM --> WC
+    SCM --> REPO
+
+    REPO --> OP
+    WATCH --> REPO
+    INC --> REPO
+    REPO --> SNAP
+    REPO --> STAGE
+    REPO --> RESOURCE
+    RESOURCE --> WC
+    WC --> SCMUI
+
+    REPO --> SVNREPO
+    SVNREPO --> PARSER
+    SVNREPO --> SVN
+    SVN --> PROCESS
+    PROCESS --> CLI
+
+    CLI --> DISK
+    CLI --> SERVER
+    DISK -.文件变化.-> WATCH
+
+    style EXT fill:#dbeafe,stroke:#2563eb,color:#111
+    style SCM fill:#fef3c7,stroke:#d97706,color:#111
+    style REPO fill:#dcfce7,stroke:#16a34a,color:#111
+    style SVNREPO fill:#f3e8ff,stroke:#9333ea,color:#111
+    style SVN fill:#f3e8ff,stroke:#9333ea,color:#111
+    style BLAME fill:#fee2e2,stroke:#dc2626,color:#111
 ```
 
-## Activation
+## 启动流程
 
-`src/extension.ts` is the composition root. Activation:
+```mermaid
+sequenceDiagram
+    participant VS as VS Code
+    participant EXT as extension.ts
+    participant FS as FileSystemProvider
+    participant Finder as SvnFinder
+    participant SCM as SourceControlManager
+    participant Repo as Repository
+    participant CLI as SVN CLI
+    participant UI as Views / Blame
 
-1. creates the SVN output channel and registers configuration;
-2. registers the `tempsvnfs:` and `svn:` file-system providers before
-   asynchronous SVN discovery, so restored editors can resolve their URIs;
-3. locates the configured or system `svn` executable;
-4. constructs `Svn` and an owned, not-yet-enabled `SourceControlManager`;
-5. registers commands and refresh helpers;
-6. awaits the owned manager's initial repository discovery;
-7. constructs views and contexts against the discovered model, then commits
-   readiness only after these acquisitions succeed.
+    VS->>EXT: activate()
+    EXT->>EXT: 注册配置、OutputChannel
+    EXT->>FS: 注册 svn: 和 tempsvnfs:
+    EXT->>Finder: 查找 SVN
+    Finder->>CLI: 检查可执行文件和版本
+    CLI-->>Finder: SVN 版本信息
+    Finder-->>EXT: SVN 路径和版本
 
-Activation uses explicit disposable scopes. Every successful acquisition is
-recorded immediately; failure unwinds resources in reverse order, even if one
-cleanup throws. Manager ownership begins before its first asynchronous scan.
-The `svn:` provider and manager command share one readiness promise, which is
-resolved only after the whole initialization transaction succeeds. Disposal or
-fatal initialization failure rejects pending consumers and rolls back the scope.
+    EXT->>EXT: 创建 Svn 实例
+    EXT->>SCM: 创建 SourceControlManager
+    EXT->>EXT: 注册命令和增量刷新机制
+    EXT->>SCM: initialize()
+    SCM->>SCM: 扫描工作区文件夹
 
-Missing-SVN recovery keeps only the bootstrap output/configuration/filesystem
-resources alive while the user chooses another executable. Failed attempts are
-rolled back independently; declining recovery rejects restored reads with an
-unavailable error. Bootstrap resources remain activation-owned until disposal.
-View constructors register resources one at a time with constructor-local
-rollback, so a later command-registration failure cannot leak an earlier view.
-The commit-message test command is registered explicitly only in extension test
-mode and is disposed with the successful activation; importing modules does not
-register that command.
+    loop 每个发现的工作区范围
+        SCM->>CLI: 查询工作副本信息
+        CLI-->>SCM: 工作副本根目录等信息
+        SCM->>Repo: 创建 Repository
+        Repo->>Repo: 注册 Watchers
+        Repo->>CLI: 启动初始 status
+    end
 
-The extension activates after startup and when VS Code needs an `svn:` URI.
-
-## Core components
-
-### `Svn`
-
-`src/svn.ts` owns child-process execution, output decoding, command logging,
-and conversion of command failures into `SvnError`. Repository-aware logic
-should not be added to this layer unless it is required to execute a command.
-
-Text-log search uses the same configured executor, credentials, non-interactive
-arguments, environment and error classification as other SVN commands. It is an
-explicit user-triggered network operation, logged as `log-search`; it does not
-run from local status or editor events. `Svn.exec` can deliver decoded stdout
-chunks while retaining its normal completion result. Streaming uses the explicit
-encoding or `svn.default.encoding` (UTF-8 fallback), with a stateful decoder so
-split multibyte characters survive. Buffered calls retain automatic detection.
-
-The common process runner settles only after the child and its pipes close and
-removes cancellation/listener resources on success, failure and cancellation.
-Cancellation terminates the child and is distinct from an SVN failure.
-`Repository` owns authentication retries and resets the search snapshot on each
-attempt. The command awaits progress and owns the single writer for
-`tempsvnfs:/svn.log`: a new search cancels the previous one, and closing the
-document or disposing the command/repository cancels active work.
-
-Authentication waits also observe the search's cancellation signal. A cancelled
-caller stops waiting for secret storage immediately; late results are ignored.
-The owner of an authentication prompt cancels both input boxes and releases the
-shared prompt slot. Other callers can request a fresh prompt, and a late result
-from the cancelled prompt cannot overwrite credentials.
-
-### `SourceControlManager`
-
-`src/source_control_manager.ts` discovers SVN working copies in workspace
-folders, opens and closes repository scopes, owns one SCM provider per physical
-working copy, routes file events to the appropriate scope, and publishes
-repository lifecycle events.
-`src/repositoryRegistry.ts` is its in-memory collection and synchronous hint
-resolver; discovery and lifecycle ownership remain in `SourceControlManager`.
-
-Detailed rules and invariants are documented in
-[Repository discovery and routing](repository-discovery.md).
-
-One workspace may contain several working copies. Repository routing therefore
-must use the most specific matching working-copy root and must remain safe for
-multi-root workspaces.
-
-### `Repository`
-
-`src/repository.ts` represents one opened workspace scope of a working copy. It
-owns status refreshes, operations, authentication, watchers, remote polling and
-scope-specific snapshots. `src/workingCopySourceControl.ts` owns the single VS
-Code SCM provider for a physical root and projects the deduplicated union of its
-currently opened scopes into shared resource groups.
-
-Incremental mutation tracking associates `.svn` metadata suppression with the
-physical working-copy root because administration-file watcher events cannot be
-attributed to an individual operation target or opened projection. Status
-recovery and publication remain owned by each `Repository`: a full or remote
-scan updates only the projection that ran it. Consequently every affected
-sibling projection requires its own qualifying scan, or targeted activity that
-covers the changed path; one sibling's refresh is not broadcast as another
-sibling's status snapshot.
-
-`src/operationsImpl.ts` tracks operation concurrency. Files in `src/commands/`
-translate VS Code commands into repository operations.
-
-### Views and virtual file systems
-
-- `src/historyView/` implements repository, file, and branch history views.
-  Avatar URIs are derived from the current URL template, author and requested
-  size on each render, without a global URI cache. Changing avatar settings
-  takes effect on the next render; it does not itself force a history reload.
-- `src/svnFileSystemProvider.ts` serves repository content through `svn:` URIs,
-  primarily for diffs and restored editors.
-- `src/temp_svn_fs.ts` serves temporary history content through `tempsvnfs:`.
-- `src/resource.ts` maps SVN file states to VS Code SCM resources.
-- `src/statusbar/`, `src/contexts/`, and `src/treeView/` provide supporting UI.
-
-## Refresh and event flow
-
-Workspace and repository file watchers trigger debounced status work. A status
-refresh executes `svn status`, parses its XML output, and updates the repository
-resource groups. Targeted operations can request narrower refreshes, while a
-full refresh remains the correctness fallback.
-
-The full model is documented in
-[Status and refresh model](status-and-refresh.md).
-
-Remote status checks and history queries are separate from local status
-refreshes because they may contact the server and have different latency.
-Command log reasons in `src/svnLogReasons.ts` make these paths visible in the
-SVN output channel.
-
-The important invariant is that VS Code resource groups are projections of SVN
-status, not an independent source of truth. File-system events schedule work;
-they do not by themselves prove an SVN state transition.
-
-## Ownership and disposal
-
-The object that creates a listener, timer, watcher, provider, or child component
-owns its disposal. Activation-level resources are collected by `extension.ts`;
-manager-level and repository-level resources are disposed with their owners.
-
-Debounced callbacks are also lifecycle resources. Classes using `@debounce`
-must call `cancelDebounces(this)` when disabled or disposed so callbacks cannot
-run against stale state. Disposal must be safe when activation or initialization
-has only partially completed.
-
-## Architectural boundaries
-
-- `Svn` executes and normalizes commands; it does not own VS Code UI state.
-- `SourceControlManager` discovers and routes repository scopes and owns their
-  physical-working-copy SCM presentations; it does not own scope status.
-- `Repository` owns one opened workspace scope. The working-copy presentation
-  aggregates accepted scope projections and never becomes a second SVN state
-  authority.
-- Commands coordinate user actions through the repository instead of spawning
-  SVN processes directly.
-- Parsers convert SVN output into typed data and should remain independent of UI
-  behavior.
-- File-system providers expose document content but do not become persistent
-  storage or a repository-state authority.
-
-Text conflicts use fresh `svn info --xml` metadata to identify the common base,
-local pre-merge file, incoming base file, and working output. A small adapter
-opens VS Code's merge editor when its internal command is available. Because
-that command is not a public extension API, failure or absence falls back to
-opening the working file with the normal conflict-marker experience. Tree,
-property, or incomplete conflicts always use that fallback. The SVN CLI remains
-the authority for marking the result resolved.
-
-Crossing one of these boundaries should be treated as an architecture change,
-not as a local refactor.
-
-
-`src/statusSnapshot.ts` owns the optional workspace-scoped startup snapshot,
-validation and bounded target selection. `Repository` applies restored and live
-records through one SCM projection function. Restoration is a display
-optimization; authoritative status events, automatic actions and normal
-incremental operation state remain gated on live validation. See the reopening
-section in [Status and refresh](status-and-refresh.md).
+    SCM-->>EXT: 工作副本发现完成
+    Note over Repo,CLI: 初始 status 可能仍在执行
+    EXT->>UI: 创建 BlameController
+    EXT->>UI: 创建 HistoryView、TreeView
+    EXT->>UI: 初始化 Contexts
+    EXT-->>VS: 插件初始化完成
+```

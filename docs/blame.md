@@ -1,14 +1,32 @@
 # SVN blame
 
-SVN SCM Modern can annotate a saved, versioned file with the revision that last changed each line.
+SVN for VSCode can annotate a saved, versioned file with the revision that last changed each line.
 
 ## Commands
 
 - **SVN: Show Blame** runs blame for the active saved versioned file. Save pending editor changes first so filesystem blame data cannot be applied to a different in-memory buffer.
 - **SVN: Hide Blame** removes blame decorations for the active file.
-- **SVN: Toggle Blame** switches blame on or off.
+- **SVN: Toggle File Blame** adds or removes file blame mode, including the left-side file blame column and author gutter.
+- **SVN: Toggle File Blame Column** hides or restores only the left-side file blame column. It is also available from the line-number/gutter context menu and keeps the author gutter and selected-line annotation.
 
 When blame is active, the editor gutter groups lines by revision. The active line also shows its revision and author inline. Hovering a decorated line shows revision, author and date. The commit message is loaded lazily for the selected revision instead of fetching log messages for every revision up front.
+
+## File blame
+
+The file blame column shows the author and revision for each line. Author names
+are truncated and padded to a fixed width so revisions start in the same column.
+Each attributed row has a low-opacity background matching its author color.
+It reuses the existing blame result,
+so enabling it does not issue another SVN command. Consecutive lines from the
+same revision are compacted into one label. A file is rendered in full unless it
+exceeds both 10,000 lines and 2,000 unique revisions; those files render the
+visible range plus at least 500 lines of padding. Edits refresh the column after
+a short pause. Edited or newly inserted lines keep a blank placeholder so the
+code column stays aligned. File blame mode and the column's hidden or visible
+state are preserved when auto-blame reloads the file after saving. The column is
+26 editor characters wide. Hovering the column shows the author, full date,
+revision, and the commit message when it has already been loaded for the
+selected revision.
 
 ## Settings
 
@@ -19,10 +37,10 @@ When blame is active, the editor gutter groups lines by revision. The active lin
 
 Blame uses the existing `SourceControlManager` repository routing and `Repository.run()` / base repository execution path, so it shares the configured SVN executable, credential retry/prompt flow, encoding, process handling and output logging with the rest of the extension. `BlameController` coordinates editor/repository lifecycle, each loaded document owns a `BlameSession`, and rendering is isolated in `BlameDecorations`.
 
-Blame is deliberately independent from status refresh. Enabling or using it does not add work to startup status, normal auto-refresh, targeted status refreshes, or remote-status polling.
+Blame is deliberately independent from status refresh. Enabling or using it does not add work to startup status, normal auto-refresh, targeted status refreshes, or remote-status polling. The optional file blame column reuses the cached blame result and does not fetch commit messages for every revision.
 
 Decorations are limited to the visible editor ranges plus a buffer. The blame result is cached for the open document. Local edits shift attribution for untouched lines and remove attribution from lines changed in memory rather than assigning an old revision to new text. Closing the document, hiding blame, closing its repository, or disposing the extension cancels pending blame/log work and removes the cache and decorations.
 
-Rapid selection and viewport events are debounced separately for each editor. Selections on the same revision share a pending log lookup; moving to another revision cancels it. Pending editor timers are cancelled when blame is cleared or the controller is disposed.
+Rapid selection and gutter viewport events are debounced separately for each editor. The file blame column updates immediately on visible-range changes so a jump does not leave the target viewport undecorated. Selections on the same revision share a pending log lookup; moving to another revision cancels it. Pending editor timers are cancelled when blame is cleared or the controller is disposed.
 
 The implementation was informed by the MIT-licensed `opista/svn-blamer` extension, but uses this extension's existing SVN and lifecycle infrastructure rather than embedding a second SVN/process/authentication stack.

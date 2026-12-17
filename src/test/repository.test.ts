@@ -117,7 +117,7 @@ suite("Repository Tests", () => {
       const repositoryFromUri = await sourceControlManager.getRepositoryFromUri(
         Uri.file(unversionedFile)
       );
-      assert.equal(repositoryFromUri, repository);
+      assert.equal(repositoryFromUri?.repository, repository);
       assert.equal(infoCalls, 0);
       (repository as any).getInfo = originalInfo;
 
@@ -263,7 +263,7 @@ suite("Repository Tests", () => {
       scheduled = true;
       assert.strictEqual(repository.getResourceFromFile(uri), undefined);
       assert.strictEqual(
-        await sourceControlManager.getRepositoryFromUri(uri),
+        (await sourceControlManager.getRepositoryFromUri(uri))?.repository,
         repository
       );
       assert.strictEqual(infoProcesses, 1);

@@ -12,28 +12,6 @@ change has several technically valid implementations. User-facing behavior
 belongs in the root README and changelog. Implementation decisions and
 maintainer workflows belong in `docs/`.
 
-## Project history
-
-This repository originated as a maintained fork of `JohnstonCode/svn-scm`, but
-the documentation describes the complete current system rather than only the
-fork's differences. Upstream history remains relevant for attribution and for
-understanding older design choices.
-
-The initial tooling modernization is recorded in
-[#45](https://github.com/AntonM030481/svn-scm/issues/45), with dependency
-maintenance completed by [#46](https://github.com/AntonM030481/svn-scm/pull/46).
-The subsequent runtime and quality audit is recorded in
-[#66](https://github.com/AntonM030481/svn-scm/issues/66). These are historical
-completion records; the documents in this directory define current behavior.
-
-Keep future work in focused issues, rather than reopening the modernization
-log or maintaining a second backlog in documentation. Current follow-ups include
-[startup status persistence](https://github.com/AntonM030481/svn-scm/issues/93)
-and [settings interactions](https://github.com/AntonM030481/svn-scm/issues/95);
-their proposed behavior is not a description of shipped functionality.
-Prioritize runtime correctness, responsiveness, and useful SVN workflows over
-dependency upgrades for their own sake.
-
 ## Compatibility
 
 - Treat `engines.vscode` as the public minimum-version contract.

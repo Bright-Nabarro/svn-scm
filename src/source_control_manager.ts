@@ -44,6 +44,7 @@ import { disposeResources } from "./lifecycle";
 import { RepositoryRegistry } from "./repositoryRegistry";
 import { normalizeWorkingCopyRoot } from "./stagingModel";
 import { WorkingCopySourceControl } from "./workingCopySourceControl";
+import type { Resource } from "./resource";
 
 type State = "uninitialized" | "initialized" | "disposed";
 
@@ -52,6 +53,11 @@ interface DiscoveryOptions {
   recursive?: boolean;
   lifecycleGeneration?: number;
   workspaceFolderGeneration?: number;
+}
+
+export interface RepositoryResolution {
+  repository: Repository;
+  resource?: Resource;
 }
 
 export function getSvnRepositoryPathFromMetadata(
@@ -873,7 +879,9 @@ export class SourceControlManager implements IDisposable {
     return this.repositoryRegistry.resolveHint(hint);
   }
 
-  public async getRepositoryFromUri(uri: Uri): Promise<Repository | null> {
+  public async getRepositoryFromUri(
+    uri: Uri
+  ): Promise<RepositoryResolution | null> {
     const repository = this.getOpenRepository(uri)?.repository;
     if (!repository) {
       return null;
@@ -884,7 +892,7 @@ export class SourceControlManager implements IDisposable {
       return resource.type === Status.UNVERSIONED ||
         resource.type === Status.IGNORED
         ? null
-        : repository;
+        : { repository, resource };
     }
 
     if (repository.isInitialStatusPending) {
@@ -893,7 +901,7 @@ export class SourceControlManager implements IDisposable {
         `initial status pending; skipping path validation: ${uri.fsPath}`,
         "repository-routing"
       );
-      return repository;
+      return { repository, resource };
     }
 
     // Share only concurrent lookups. A completed svn info is not a durable
@@ -922,7 +930,7 @@ export class SourceControlManager implements IDisposable {
         `path validation ${valid ? "succeeded" : "rejected"}: ${filePath}`,
         "repository-routing"
       );
-      return valid ? repository : null;
+      return valid ? { repository, resource } : null;
     } finally {
       if (validations.get(filePath) === validation) {
         validations.delete(filePath);

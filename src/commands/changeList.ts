@@ -33,7 +33,10 @@ export class ChangeList extends Command {
 
     const promiseArray = uris.map(async uri => {
       await sourceControlManager.getRepository(uri)?.ensureStatus();
-      return sourceControlManager.getRepositoryFromUri(uri);
+      return (
+        (await sourceControlManager.getRepositoryFromUri(uri))?.repository ??
+        null
+      );
     });
     let repositories = await Promise.all(promiseArray);
     repositories = repositories.filter(repository => repository);

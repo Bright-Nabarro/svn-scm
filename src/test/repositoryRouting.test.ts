@@ -80,12 +80,13 @@ suite("Validated repository routing", () => {
       const owner = f.add(root);
       owner.repository.getResourceFromFile = () => ({ type });
       try {
-        assert.strictEqual(
-          await f.manager.getRepositoryFromUri(file),
-          type === Status.UNVERSIONED || type === Status.IGNORED
-            ? null
-            : owner.repository
-        );
+        const resolution = await f.manager.getRepositoryFromUri(file);
+        if (type === Status.UNVERSIONED || type === Status.IGNORED) {
+          assert.strictEqual(resolution, null);
+        } else {
+          assert.strictEqual(resolution?.repository, owner.repository);
+          assert.strictEqual(resolution?.resource?.type, type);
+        }
         assert.strictEqual(owner.calls(), 0);
       } finally {
         f.dispose();
@@ -99,7 +100,7 @@ suite("Validated repository routing", () => {
     owner.repository.isInitialStatusPending = true;
     try {
       assert.strictEqual(
-        await f.manager.getRepositoryFromUri(file),
+        (await f.manager.getRepositoryFromUri(file))?.repository,
         owner.repository
       );
       assert.strictEqual(owner.calls(), 0);
@@ -189,12 +190,14 @@ suite("Validated repository routing", () => {
       const second = f.manager.getRepositoryFromUri(file);
       assert.strictEqual(calls, 1);
       release();
-      assert.deepStrictEqual(await Promise.all([first, second]), [
-        owner.repository,
-        owner.repository
+      const [firstResolution, secondResolution] = await Promise.all([
+        first,
+        second
       ]);
+      assert.strictEqual(firstResolution?.repository, owner.repository);
+      assert.strictEqual(secondResolution?.repository, owner.repository);
       assert.strictEqual(
-        await f.manager.getRepositoryFromUri(file),
+        (await f.manager.getRepositoryFromUri(file))?.repository,
         owner.repository
       );
       assert.strictEqual(calls, 2);
@@ -283,7 +286,7 @@ suite("Validated repository routing", () => {
         assert.strictEqual(ancestor.calls() + nested.calls(), 0);
         const child = f.add(path.join(root, "nested", "blocked"));
         assert.strictEqual(
-          await f.manager.getRepositoryFromUri(uri),
+          (await f.manager.getRepositoryFromUri(uri))?.repository,
           child.repository
         );
         assert.strictEqual(child.calls(), 1);
