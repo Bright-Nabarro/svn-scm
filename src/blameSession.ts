@@ -31,6 +31,7 @@ export class BlameSession implements Disposable {
     FileBlameViewportRange | undefined
   >();
   private revisions = new Set<string>();
+  private fileBlameColumnVisible = true;
   private readonly fileBlameTimers = new Map<
     TextEditor,
     ReturnType<typeof setTimeout>
@@ -88,7 +89,8 @@ export class BlameSession implements Disposable {
         editor,
         this.lines,
         true,
-        this.authorColors
+        this.authorColors,
+        this.fileBlameColumnVisible
       );
       this.fileBlameRendered.set(editor, undefined);
       return;
@@ -119,7 +121,8 @@ export class BlameSession implements Disposable {
       editor,
       this.lines,
       false,
-      this.authorColors
+      this.authorColors,
+      this.fileBlameColumnVisible
     );
     this.fileBlameRendered.set(
       editor,
@@ -144,10 +147,23 @@ export class BlameSession implements Disposable {
     this.setFileBlameEnabled(editor, !this.fileBlameEnabled);
   }
 
+  public hideFileBlameColumn(): void {
+    if (
+      this.disposed ||
+      !this.fileBlameEnabled ||
+      !this.fileBlameColumnVisible
+    ) {
+      return;
+    }
+    this.fileBlameColumnVisible = false;
+    this.decorations.clearFileBlameColumn();
+  }
+
   public setFileBlameEnabled(editor: TextEditor, enabled: boolean): void {
     if (this.disposed || this.fileBlameEnabled === enabled) return;
     this.cancelFileBlameTimers();
     this.fileBlameEnabled = enabled;
+    this.fileBlameColumnVisible = true;
     this.fileBlameRendered = new WeakMap();
     if (enabled) {
       this.decorations.clearActive();
@@ -195,7 +211,12 @@ export class BlameSession implements Disposable {
     document: TextDocument,
     position: Position
   ): Hover | undefined {
-    if (this.disposed || !this.fileBlameEnabled || position.character !== 0) {
+    if (
+      this.disposed ||
+      !this.fileBlameEnabled ||
+      !this.fileBlameColumnVisible ||
+      position.character !== 0
+    ) {
       return undefined;
     }
 
