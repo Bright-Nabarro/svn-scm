@@ -181,12 +181,18 @@ export class BlameDecorations implements Disposable {
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
     renderAll: boolean,
-    authorColors?: BlameAuthorColorMap
+    authorColors?: BlameAuthorColorMap,
+    renderColumn = true
   ): void {
     const viewport = renderAll
       ? undefined
       : fileBlameViewportRange(editor.visibleRanges, editor.document.lineCount);
     if (!renderAll && !viewport) {
+      return;
+    }
+    if (!renderColumn) {
+      this.clearFileBlameColumn();
+      this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
       return;
     }
     const entries = buildFileBlameRangeEntries(
@@ -310,11 +316,15 @@ export class BlameDecorations implements Disposable {
     });
   }
 
-  public clearFileBlame(): void {
+  public clearFileBlameColumn(): void {
     this.fileBlameLeader?.dispose();
     this.fileBlameCompact?.dispose();
     this.fileBlameLeader = undefined;
     this.fileBlameCompact = undefined;
+  }
+
+  public clearFileBlame(): void {
+    this.clearFileBlameColumn();
   }
 
   public clearAuthorGutter(): void {

@@ -409,6 +409,57 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("hides only the file blame column while keeping the author gutter", () => {
+    const created: Array<{
+      options: { before?: { width?: string }; gutterIconPath?: Uri };
+      disposed: boolean;
+    }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      const entry = {
+        options: options as {
+          before?: { width?: string };
+          gutterIconPath?: Uri;
+        },
+        disposed: false
+      };
+      const decoration = {
+        dispose() {
+          entry.disposed = true;
+        }
+      };
+      created.push(entry);
+      return decoration;
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/hide-file-blame-column.txt", [0], 1);
+    const lines: SvnBlameLine[] = [{ line: 1, revision: "1", author: "alice" }];
+    const colors = new Map([["alice", "#112233"]]);
+    try {
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      const columnTypes = created.filter(item => !item.options.gutterIconPath);
+      const gutterTypes = created.filter(item => item.options.gutterIconPath);
+      assert.equal(columnTypes.length, 2);
+      assert.equal(gutterTypes.length, 1);
+
+      const callsBeforeHide = target.calls.length;
+      decorations.renderFileBlame(target.editor, lines, true, colors, false);
+
+      assert.ok(columnTypes.every(item => item.disposed));
+      assert.ok(gutterTypes.every(item => !item.disposed));
+      const hideCalls = target.calls.slice(callsBeforeHide);
+      assert.ok(hideCalls.length > 0);
+      assert.ok(
+        hideCalls.every(call =>
+          call.ranges.every(range => range instanceof Range)
+        )
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
   test("renders author gutter across the full document in full file blame mode", () => {
     const { editor: target, calls } = recordingEditor(
       "/blame/gutter-full-document.txt",
