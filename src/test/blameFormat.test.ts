@@ -111,7 +111,7 @@ suite("file blame formatting", () => {
     assert.strictEqual(author, "abcdefghijklmn…");
   });
 
-  test("keeps placeholders for edited and newly inserted lines", () => {
+  test("shows labels on every attributed line and keeps placeholders for edited lines", () => {
     const entries = buildFileBlameRangeEntries(
       [
         { line: 1, revision: "1", author: "alice" },
@@ -122,19 +122,24 @@ suite("file blame formatting", () => {
       4
     );
 
+    const expectedLabel = fileBlameText({
+      line: 1,
+      revision: "1",
+      author: "alice"
+    });
     assert.deepStrictEqual(
       entries.map(entry => [entry.line, entry.leader, entry.text]),
       [
-        [1, true, fileBlameText({ line: 1, revision: "1", author: "alice" })],
+        [1, true, expectedLabel],
         [2, false, "\u00a0"],
-        [3, true, fileBlameText({ line: 3, revision: "1", author: "alice" })],
-        [4, false, "\u00a0"],
+        [3, true, expectedLabel],
+        [4, true, expectedLabel],
         [5, false, "\u00a0"]
       ]
     );
   });
 
-  test("carries author colors for range leaders, followers and placeholders", () => {
+  test("carries author colors for every attributed line and skips placeholders", () => {
     const authorColors = new Map([
       ["alice", "#alice"],
       ["bob", "#bob"]
@@ -156,7 +161,7 @@ suite("file blame formatting", () => {
         [1, true, "#alice"],
         [2, false, undefined],
         [3, true, "#bob"],
-        [4, false, "#bob"],
+        [4, true, "#bob"],
         [5, false, undefined]
       ]
     );

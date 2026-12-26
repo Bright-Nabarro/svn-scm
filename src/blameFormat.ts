@@ -31,7 +31,7 @@ const FILE_BLAME_PLACEHOLDER = "\u00a0";
 export interface FileBlameEntry {
   line: number;
   text: string;
-  /** True for the first line of a consecutive revision block. */
+  /** True for attributed lines showing a blame label; false for placeholders. */
   leader: boolean;
   authorColor?: string;
 }
@@ -101,7 +101,6 @@ export function buildFileBlameRangeEntries(
 
   const attributed = sliceFileBlameLines(lines, from, to);
   const entries: FileBlameEntry[] = [];
-  let previousRevision: string | undefined;
   let index = 0;
 
   for (let zeroBased = from; zeroBased <= to; zeroBased++) {
@@ -116,15 +115,13 @@ export function buildFileBlameRangeEntries(
         text: FILE_BLAME_PLACEHOLDER,
         leader: false
       });
-      previousRevision = undefined;
       continue;
     }
 
-    const leader = previousRevision !== blame.revision;
     const entry: FileBlameEntry = {
       line: zeroBased + 1,
-      text: leader ? fileBlameText(blame) : FILE_BLAME_PLACEHOLDER,
-      leader
+      text: fileBlameText(blame),
+      leader: true
     };
     const authorColor = blame.author
       ? authorColors?.get(blame.author)
@@ -133,7 +130,6 @@ export function buildFileBlameRangeEntries(
       entry.authorColor = authorColor;
     }
     entries.push(entry);
-    previousRevision = blame.revision;
   }
 
   return entries;

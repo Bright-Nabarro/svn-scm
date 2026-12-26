@@ -599,21 +599,24 @@ suite("Blame interaction", () => {
         .map(item => {
           const before = (
             item as {
-              renderOptions?: { before?: { backgroundColor?: string } };
+              renderOptions?: {
+                before?: { contentText?: string; backgroundColor?: string };
+              };
             }
           ).renderOptions?.before;
           return {
             line: item.range!.start.line + 1,
+            hasLabel: typeof before?.contentText === "string",
             backgroundColor: before?.backgroundColor
           };
         });
       items.sort((left, right) => left.line - right.line);
       assert.deepStrictEqual(items, [
-        { line: 1, backgroundColor: "rgba(17, 34, 51, 0.2)" },
-        { line: 2, backgroundColor: "rgba(17, 34, 51, 0.2)" },
-        { line: 3, backgroundColor: "rgba(68, 85, 102, 0.2)" },
-        { line: 4, backgroundColor: "transparent" },
-        { line: 5, backgroundColor: "rgba(17, 34, 51, 0.2)" }
+        { line: 1, hasLabel: true, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 2, hasLabel: true, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 3, hasLabel: true, backgroundColor: "rgba(68, 85, 102, 0.2)" },
+        { line: 4, hasLabel: false, backgroundColor: "transparent" },
+        { line: 5, hasLabel: true, backgroundColor: "rgba(17, 34, 51, 0.2)" }
       ]);
     } finally {
       decorations.dispose();

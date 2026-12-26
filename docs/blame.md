@@ -22,8 +22,8 @@ adjacent lines by different authors receive different colors whenever palette
 colors are available, and when all palette colors conflict with adjacent
 authors the color with the fewest adjacent conflicts is chosen.
 It reuses the existing blame result,
-so enabling it does not issue another SVN command. Consecutive lines from the
-same revision are compacted into one label. A file is rendered in full unless it
+so enabling it does not issue another SVN command. Every attributed line shows
+its author and revision label. A file is rendered in full unless it
 exceeds both 10,000 lines and 2,000 unique revisions; those files render the
 visible range plus at least 500 lines of padding. Edits refresh the column after
 a short pause. Edited or newly inserted lines keep a blank placeholder so the
