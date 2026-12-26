@@ -324,6 +324,12 @@ export class BlameSession implements Disposable {
   public async select(editor: TextEditor): Promise<void> {
     if (this.disposed) return;
 
+    if (!this.blameEnabled && !this.fileBlameEnabled) {
+      this.cancelSelection();
+      this.decorations.clearActive();
+      return;
+    }
+
     const generation = ++this.selectionGeneration;
     const selectedLine = editor.selection.active.line + 1;
     const blame = this.lines.find(line => line.line === selectedLine);

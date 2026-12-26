@@ -1568,6 +1568,7 @@ suite("Blame interaction", () => {
           window,
           [
             "onDidChangeActiveTextEditor",
+            "onDidChangeVisibleTextEditors",
             "onDidChangeTextEditorSelection",
             "onDidChangeTextEditorVisibleRanges"
           ]
@@ -2100,6 +2101,279 @@ suite("Blame interaction", () => {
       assert.equal(blameCalls, 2);
       assert.equal(second.isBlameEnabled(), true);
       assert.equal(second.isFileBlameEnabled(), true);
+    });
+
+    test("re-renders an existing session when returning to a tab with auto-blame disabled", async () => {
+      stub(workspace, "getConfiguration", () => ({
+        get: () => false
+      }));
+      const first = fullEditor("/blame/tab-return-manual.txt");
+      const second = fullEditor("/blame/tab-return-manual.txt");
+      const rendered: TextEditor[] = [];
+      const selected: TextEditor[] = [];
+      (controller as any).sessions.set(first.document.uri.fsPath, {
+        render(target: TextEditor) {
+          rendered.push(target);
+        },
+        select: async (target: TextEditor) => {
+          selected.push(target);
+        },
+        dispose() {}
+      });
+
+      active = second;
+      visibleEditors = [second];
+      listeners.get("onDidChangeActiveTextEditor")!(second);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.deepStrictEqual(rendered, [second]);
+      assert.deepStrictEqual(selected, [second]);
+    });
+
+    test("preserves file-blame-only mode and re-renders when returning to a tab with auto-blame enabled", async () => {
+      const first = fullEditor("/blame/tab-return-auto.txt");
+      const second = fullEditor("/blame/tab-return-auto.txt");
+      const file = first.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = first;
+      visibleEditors = [first];
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+
+      const rendered: TextEditor[] = [];
+      const selected: TextEditor[] = [];
+      const origRender = session.render.bind(session);
+      const origSelect = session.select.bind(session);
+      session.render = target => {
+        rendered.push(target);
+        origRender(target);
+      };
+      session.select = async target => {
+        selected.push(target);
+        await origSelect(target);
+      };
+
+      active = second;
+      visibleEditors = [second];
+      listeners.get("onDidChangeActiveTextEditor")!(second);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+      assert.deepStrictEqual(rendered, [second]);
+      assert.deepStrictEqual(selected, [second]);
+    });
+
+    test("renders an existing session into newly visible split editors", () => {
+      const first = fullEditor("/blame/split-visible.txt");
+      const second = fullEditor("/blame/split-visible.txt");
+      const rendered: TextEditor[] = [];
+      const selected: TextEditor[] = [];
+      (controller as any).sessions.set(first.document.uri.fsPath, {
+        render(target: TextEditor) {
+          rendered.push(target);
+        },
+        select: async (target: TextEditor) => {
+          selected.push(target);
+        },
+        dispose() {}
+      });
+      active = first;
+      visibleEditors = [first, second];
+
+      listeners.get("onDidChangeVisibleTextEditors")!([first, second]);
+
+      assert.deepStrictEqual(rendered, [first, second]);
+      assert.deepStrictEqual(selected, [first]);
+    });
+
+    test("synchronizes sibling split editors when toggling file blame or ordinary blame", async () => {
+      const first = fullEditor("/blame/split-toggle.txt");
+      const second = fullEditor("/blame/split-toggle.txt");
+      const file = first.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = first;
+      visibleEditors = [first, second];
+
+      await toggleBlame();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+
+      const rendered: TextEditor[] = [];
+      const origRender = session.render.bind(session);
+      session.render = target => {
+        rendered.push(target);
+        origRender(target);
+      };
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.ok(rendered.includes(second));
+
+      rendered.length = 0;
+      await toggleBlame();
+      assert.ok(rendered.includes(second));
+    });
+
+    test("renders into live visible editors instead of a stale editor when async blame completes", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const stale = fullEditor("/blame/stale-async.txt");
+      const replacement = fullEditor("/blame/stale-async.txt");
+      const other = fullEditor("/blame/other-async.txt");
+      const file = stale.document.uri.fsPath;
+      let staleDecorations = 0;
+      let replacementDecorations = 0;
+      (stale as any).setDecorations = () => {
+        staleDecorations++;
+      };
+      (replacement as any).setDecorations = () => {
+        replacementDecorations++;
+      };
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = stale;
+      visibleEditors = [stale];
+
+      const pendingCmd = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+
+      // Switch away to another tab and return to a newly created TextEditor
+      active = other;
+      visibleEditors = [other];
+      active = replacement;
+      visibleEditors = [replacement];
+
+      blame.resolve([{ line: 1, revision: "-", author: "alice" }]);
+      await pendingCmd;
+
+      assert.equal((controller as any).sessions.has(file), true);
+      assert.equal(staleDecorations, 0);
+      assert.ok(replacementDecorations > 0);
+    });
+
+    test("skips rendering a stale editor when user stays on another tab as async blame completes", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const stale = fullEditor("/blame/stale-background.txt");
+      const other = fullEditor("/blame/other-background.txt");
+      const file = stale.document.uri.fsPath;
+      let staleDecorations = 0;
+      (stale as any).setDecorations = () => {
+        staleDecorations++;
+      };
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = stale;
+      visibleEditors = [stale];
+
+      const pendingCmd = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+
+      active = other;
+      visibleEditors = [other];
+
+      blame.resolve([{ line: 1, revision: "-", author: "alice" }]);
+      await pendingCmd;
+
+      assert.equal((controller as any).sessions.has(file), true);
+      assert.equal(staleDecorations, 0);
+    });
+
+    test("restores ordinary auto-blame instead of creating a hidden session when undo or save follows an aborted pending blame", async () => {
+      const pendingBlame = deferred<SvnBlameLine[]>();
+      const target = fullEditor("/blame/aborted-auto.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return blameCalls === 1
+            ? pendingBlame.promise
+            : [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+      visibleEditors = [target];
+
+      // Start auto-blame (pending)
+      listeners.get("onDidChangeActiveTextEditor")!(target);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      // Typing dirties the document and aborts the pending blame
+      (target.document as any).isDirty = true;
+      listeners.get("onDidChangeTextDocument")!({
+        document: target.document,
+        contentChanges: []
+      });
+      assert.equal((controller as any).pendingBlame.has(file), false);
+      assert.equal((controller as any).sessions.has(file), false);
+
+      // Undoing makes the document clean again and triggers restartAutoBlame
+      (target.document as any).isDirty = false;
+      listeners.get("onDidChangeTextDocument")!({
+        document: target.document,
+        contentChanges: []
+      });
+      pendingBlame.resolve([{ line: 1, revision: "-" }]);
+
+      let session = (controller as any).sessions.get(file) as
+        BlameSession | undefined;
+      for (let i = 0; i < 20 && !session; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        session = (controller as any).sessions.get(file) as
+          BlameSession | undefined;
+      }
+      assert.ok(session);
+      assert.equal(session.isBlameEnabled(), true);
+      assert.equal(session.isFileBlameEnabled(), false);
+    });
+
+    test("does not query blameLog in select when both blame modes are disabled", async () => {
+      let logCalls = 0;
+      const session = new BlameSession(
+        {
+          blameLog: async () => {
+            logCalls++;
+            return { msg: "unused" } as ISvnLogEntry;
+          }
+        } as unknown as Repository,
+        [{ line: 1, revision: "42" }],
+        false,
+        false
+      );
+      try {
+        await session.select(fullEditor("/blame/disabled-select.txt"));
+        assert.equal(logCalls, 0);
+      } finally {
+        session.dispose();
+      }
     });
 
     test("updates file blame immediately and debounces gutter and selection", async () => {

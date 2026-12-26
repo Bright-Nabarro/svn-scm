@@ -64,6 +64,9 @@ export class BlameController implements Disposable {
       window.onDidChangeActiveTextEditor(
         editor => void this.onActiveEditor(editor)
       ),
+      window.onDidChangeVisibleTextEditors(editors =>
+        this.onVisibleEditors(editors)
+      ),
       window.onDidChangeTextEditorSelection(event =>
         this.schedule(
           event.textEditor,
@@ -151,8 +154,76 @@ export class BlameController implements Disposable {
     );
   }
 
+  private liveEditorsForFile(file: string): TextEditor[] {
+    const editors: TextEditor[] = [];
+    for (const visible of window.visibleTextEditors) {
+      if (
+        visible.document.uri.scheme === "file" &&
+        visible.document.uri.fsPath === file &&
+        !visible.document.isClosed
+      ) {
+        editors.push(visible);
+      }
+    }
+
+    const active = window.activeTextEditor;
+    if (
+      active &&
+      active.document.uri.scheme === "file" &&
+      active.document.uri.fsPath === file &&
+      !active.document.isClosed &&
+      !editors.includes(active)
+    ) {
+      editors.push(active);
+    }
+
+    return editors;
+  }
+
+  private renderSiblingEditors(
+    session: BlameSession,
+    file: string,
+    exclude?: TextEditor
+  ): void {
+    for (const visible of this.liveEditorsForFile(file)) {
+      if (visible !== exclude) {
+        session.render(visible);
+      }
+    }
+  }
+
+  private onVisibleEditors(editors: readonly TextEditor[]): void {
+    if (this.disposed) return;
+
+    for (const editor of editors) {
+      if (editor.document.uri.scheme !== "file" || editor.document.isClosed) {
+        continue;
+      }
+      const session = this.sessionFor(editor);
+      if (!session) continue;
+
+      session.render(editor);
+      if (editor === window.activeTextEditor) {
+        void session.select(editor);
+      }
+    }
+  }
+
   private async onActiveEditor(editor?: TextEditor): Promise<void> {
-    if (!editor || editor.document.uri.scheme !== "file") return;
+    if (
+      !editor ||
+      editor.document.uri.scheme !== "file" ||
+      editor.document.isClosed
+    ) {
+      return;
+    }
+
+    const existing = this.sessionFor(editor);
+    if (existing) {
+      existing.render(editor);
+      await existing.select(editor);
+      return;
+    }
 
     if (
       workspace
@@ -222,9 +293,14 @@ export class BlameController implements Disposable {
     if (existing) {
       if (!existing.isBlameEnabled()) {
         existing.setBlameEnabled(editor, true);
+        this.renderSiblingEditors(existing, file, editor);
       } else {
         existing.setBlameEnabled(editor, false);
-        if (!existing.isFileBlameEnabled()) this.clear(file);
+        if (!existing.isFileBlameEnabled()) {
+          this.clear(file);
+        } else {
+          this.renderSiblingEditors(existing, file, editor);
+        }
       }
       return;
     }
@@ -253,6 +329,7 @@ export class BlameController implements Disposable {
         this.clear(file);
       } else {
         existing.toggleFileBlame(editor);
+        this.renderSiblingEditors(existing, file, editor);
       }
       return;
     }
@@ -282,8 +359,14 @@ export class BlameController implements Disposable {
 
     const existing = this.sessions.get(file);
     if (existing) {
+      let selected = false;
       if (initialFileBlame) {
-        existing.setFileBlameEnabled(editor, true);
+        if (!existing.isFileBlameEnabled()) {
+          existing.setFileBlameEnabled(editor, true);
+          selected = true;
+        } else {
+          existing.render(editor);
+        }
       }
       if (!initialFileBlameColumnVisible) {
         existing.hideFileBlameColumn();
@@ -293,10 +376,15 @@ export class BlameController implements Disposable {
           if (!initialFileBlame) existing.render(editor);
         } else {
           existing.setBlameEnabled(editor, true);
+          selected = true;
         }
       }
       if (!initialFileBlame && !initialBlame) {
         existing.render(editor);
+      }
+      this.renderSiblingEditors(existing, file, editor);
+      if (!selected) {
+        await existing.select(editor);
       }
       return;
     }
@@ -367,8 +455,25 @@ export class BlameController implements Disposable {
         request.fileBlameColumnVisible ?? true
       );
       this.sessions.set(file, session);
-      session.render(editor);
-      await session.select(editor);
+
+      const liveEditors = this.liveEditorsForFile(file);
+      const renderTargets =
+        liveEditors.length > 0
+          ? liveEditors
+          : !window.activeTextEditor &&
+              window.visibleTextEditors.length === 0 &&
+              !editor.document.isClosed
+            ? [editor]
+            : [];
+      for (const target of renderTargets) {
+        session.render(target);
+      }
+      const activeTarget =
+        renderTargets.find(target => target === window.activeTextEditor) ??
+        renderTargets[0];
+      if (activeTarget) {
+        await session.select(activeTarget);
+      }
     } catch (error) {
       if (
         !(error instanceof SvnCancellationError) &&
@@ -405,11 +510,14 @@ export class BlameController implements Disposable {
     }
 
     if (!event.document.isDirty) {
-      this.restartAutoBlame(event.document);
+      this.restartAutoBlame(event.document, pending);
     }
   }
 
-  private restartAutoBlame(document: TextDocument): void {
+  private restartAutoBlame(
+    document: TextDocument,
+    abortedPending?: PendingBlame
+  ): void {
     const editor = window.activeTextEditor;
     if (
       editor?.document !== document ||
@@ -422,15 +530,21 @@ export class BlameController implements Disposable {
 
     const file = document.uri.fsPath;
     const session = this.sessions.get(file);
-    const pending = this.pendingBlame.get(file);
+    const pending = this.pendingBlame.get(file) ?? abortedPending;
+    const hasPriorState = Boolean(session || pending);
     const fileBlameEnabled =
       session?.isFileBlameEnabled() ?? pending?.fileBlame ?? false;
-    const blameEnabled = session?.isBlameEnabled() ?? pending?.blame ?? false;
+    const blameEnabled = hasPriorState
+      ? (session?.isBlameEnabled() ?? pending?.blame ?? false)
+      : true;
     const fileBlameColumnVisible =
       session?.isFileBlameColumnVisible() ??
       pending?.fileBlameColumnVisible ??
       true;
     this.clear(file);
+    if (!fileBlameEnabled && !blameEnabled) {
+      return;
+    }
     void this.show(
       editor,
       false,
