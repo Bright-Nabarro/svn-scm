@@ -1,5 +1,5 @@
 import { Uri } from "vscode";
-import { ISvnInfo, ISvnLogEntry } from "./common/types";
+import { ISvnInfo, ISvnLogEntry, ISvnLogOptions } from "./common/types";
 import { PathNormalizer } from "./pathNormalizer";
 import { Svn } from "./svn";
 import { Repository as BaseRepository } from "./svnRepository";
@@ -13,7 +13,8 @@ export interface IRemoteRepository {
     rfrom: string,
     rto: string,
     limit: number,
-    target?: string
+    target?: string,
+    options?: ISvnLogOptions
   ): Promise<ISvnLogEntry[]>;
 
   show(filePath: string | Uri, revision?: string): Promise<string>;
@@ -42,9 +43,10 @@ export class RemoteRepository implements IRemoteRepository {
     rfrom: string,
     rto: string,
     limit: number,
-    target?: string
+    target?: string,
+    options?: ISvnLogOptions
   ): Promise<ISvnLogEntry[]> {
-    return this.repo.log(rfrom, rto, limit, target);
+    return this.repo.log(rfrom, rto, limit, target, options);
   }
 
   public async show(

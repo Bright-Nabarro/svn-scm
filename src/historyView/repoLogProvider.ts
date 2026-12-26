@@ -10,6 +10,7 @@ import {
   TreeDataProvider,
   TreeItem,
   TreeItemCollapsibleState,
+  TreeView,
   Uri,
   window,
   workspace
@@ -25,8 +26,11 @@ import { IRemoteRepository } from "../remoteRepository";
 import { Repository } from "../repository";
 import { unwrap } from "../util";
 import {
+  appendBrowseFooterItems,
+  appendRangeFooterItems,
   checkIfFile,
   copyCommitToClipboard,
+  ensureCommitPaths,
   fetchMore,
   getCommitIcon,
   getCommitLabel,
@@ -43,6 +47,8 @@ import {
   transform,
   getCommitDescription
 } from "./common";
+import { IHistoryRange, matchesHistoryFilter } from "./historyFilter";
+import { HistoryFilterController } from "./historyFilterController";
 
 function getActionIcon(action: string) {
   let name: string | undefined;
@@ -77,21 +83,80 @@ export class RepoLogProvider
   private readonly logCache: Map<string, ICachedLog> = new Map();
   private _dispose: Disposable[] = [];
   private readonly inputBoxes = new Set<InputBox>();
+  private treeView?: TreeView<ILogTreeItem>;
+  private _filterController?: HistoryFilterController;
   private disposed = false;
 
-  private getCached(maybeItem?: ILogTreeItem): ICachedLog {
-    const item = unwrap(maybeItem);
-    if (item.data instanceof SvnPath) {
-      return unwrap(this.logCache.get(item.data.toString()));
+  private get filterController(): HistoryFilterController {
+    if (!this._filterController) {
+      this._filterController = new HistoryFilterController({
+        contextKey: "svn.repolog.filtered",
+        searchTitle: "Search SVN History",
+        rangeTitle: "SVN History Range",
+        progressPrefix: "SVN History",
+        emptyTargetsMessage: "No repositories available in SVN History.",
+        getTargets: () => Array.from(this.logCache.values()),
+        isDisposed: () => this.disposed,
+        onDidChange: () => this._onDidChangeTreeData.fire(undefined),
+        onAfterApply: () => this.revealSingleRepository()
+      });
+      if (this.treeView) {
+        this._filterController.attachTreeView(this.treeView);
+      }
     }
-    return this.getCached(item.parent);
+    return this._filterController;
+  }
+
+  private isSingleAutoRepository(): boolean {
+    if (this.logCache.size !== 1) {
+      return false;
+    }
+    const only = this.logCache.values().next().value;
+    return Boolean(only && !only.persisted.userAdded);
+  }
+
+  private getCached(maybeItem?: ILogTreeItem): ICachedLog {
+    if (maybeItem === undefined) {
+      if (this.logCache.size === 1) {
+        return unwrap(this.logCache.values().next().value);
+      }
+      throw new Error("Cannot unwrap");
+    }
+    if (maybeItem.data instanceof SvnPath) {
+      return unwrap(this.logCache.get(maybeItem.data.toString()));
+    }
+    return this.getCached(maybeItem.parent);
   }
 
   constructor(private sourceControlManager: SourceControlManager) {
     this.refresh();
     registerResources(
       this._dispose,
-      () => window.registerTreeDataProvider("repolog", this),
+      () => {
+        const view = window.createTreeView("repolog", {
+          treeDataProvider: this,
+          showCollapseAll: true
+        });
+        this.treeView = view;
+        this.filterController.attachTreeView(view);
+        return view;
+      },
+      () =>
+        commands.registerCommand("svn.repolog.filter", this.filterCmd, this),
+      () =>
+        commands.registerCommand(
+          "svn.repolog.selectRange",
+          this.selectRangeCmd,
+          this
+        ),
+      () =>
+        commands.registerCommand("svn.repolog.loadAll", this.loadAllCmd, this),
+      () =>
+        commands.registerCommand(
+          "svn.repolog.clearFilter",
+          this.clearFilterCmd,
+          this
+        ),
       () =>
         commands.registerCommand(
           "svn.repolog.copymsg",
@@ -132,6 +197,7 @@ export class RepoLogProvider
       () =>
         this.sourceControlManager.onDidOpenRepository(repository => {
           this.cacheRepository(repository, undefined, true);
+          this._filterController?.updateViewState();
           this._onDidChangeTreeData.fire(undefined);
         }),
       () =>
@@ -152,6 +218,9 @@ export class RepoLogProvider
       return;
     }
     this.disposed = true;
+    this._filterController?.dispose();
+    this._filterController = undefined;
+    this.treeView = undefined;
     const resources = [
       { dispose: () => this._onDidChangeTreeData.dispose() },
       { dispose: () => this.logCache.clear() },
@@ -161,6 +230,61 @@ export class RepoLogProvider
     this.inputBoxes.clear();
     this._dispose = [];
     disposeResources(resources);
+  }
+
+  private async revealSingleRepository(): Promise<void> {
+    if (
+      !this.treeView ||
+      this.logCache.size !== 1 ||
+      this.isSingleAutoRepository()
+    ) {
+      return;
+    }
+    const [onlyKey] = this.logCache.keys();
+    const repoItem: ILogTreeItem = {
+      kind: LogTreeItemKind.Repo,
+      data: new SvnPath(onlyKey)
+    };
+    try {
+      await this.treeView.reveal(repoItem, {
+        expand: true,
+        focus: false,
+        select: false
+      });
+    } catch {
+      // Ignore if tree view is hidden or not yet visible.
+    }
+  }
+
+  public async applyRangeFilter(
+    range: IHistoryRange,
+    options?: { readonly keyword?: string; readonly autoApplied?: boolean }
+  ): Promise<boolean> {
+    return this.filterController.applyRangeFilter(range, options);
+  }
+
+  public async applyKeywordFilter(keyword: string): Promise<void> {
+    return this.filterController.applyKeywordFilter(keyword);
+  }
+
+  public resetFilterAndRange(): void {
+    this.filterController.resetFilterAndRange();
+  }
+
+  public async filterCmd(): Promise<void> {
+    return this.filterController.promptFilter();
+  }
+
+  public async selectRangeCmd(): Promise<void> {
+    return this.filterController.promptRange();
+  }
+
+  public async loadAllCmd(): Promise<void> {
+    return this.filterController.loadAll();
+  }
+
+  public async clearFilterCmd(): Promise<void> {
+    return this.filterController.promptClear();
   }
 
   private createInputBox(): InputBox {
@@ -263,6 +387,7 @@ export class RepoLogProvider
       return;
     }
     this.logCache.set(repoName, item);
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(undefined);
   }
 
@@ -355,25 +480,46 @@ export class RepoLogProvider
   }
 
   public async refresh(element?: ILogTreeItem, fetchMoreClick?: boolean) {
+    if (element === undefined && fetchMoreClick) {
+      if (this.isSingleAutoRepository()) {
+        const cached = this.getCached(undefined);
+        await fetchMore(cached);
+      }
+      this._filterController?.updateViewState();
+      this._onDidChangeTreeData.fire(undefined);
+      return;
+    }
+    const activeRange = this._filterController?.filter.range;
     if (element === undefined) {
       for (const [k, v] of this.logCache) {
         // Remove auto-added repositories
         if (!v.persisted.userAdded) {
           this.logCache.delete(k);
+        } else {
+          v.rangeCache = undefined;
         }
       }
       for (const repo of this.sourceControlManager.repositories) {
         this.cacheRepository(repo);
       }
+      if (activeRange && this._filterController) {
+        await this._filterController.applyRangeFilter(activeRange, {
+          autoApplied: this._filterController.rangeAutoApplied
+        });
+        return;
+      }
     } else if (element.kind === LogTreeItemKind.Repo) {
       const cached = this.getCached(element);
-      if (fetchMoreClick) {
+      if (activeRange && !fetchMoreClick) {
+        cached.rangeCache = undefined;
+      } else if (fetchMoreClick) {
         await fetchMore(cached);
       } else {
         cached.entries = [];
         cached.isComplete = false;
       }
     }
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(element);
   }
 
@@ -386,6 +532,7 @@ export class RepoLogProvider
       }
     }
     this.cacheRepository(repository, previous);
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(undefined);
   }
 
@@ -411,6 +558,7 @@ export class RepoLogProvider
       }
     }
     if (changed) {
+      this._filterController?.updateViewState();
       this._onDidChangeTreeData.fire(undefined);
     }
   }
@@ -440,6 +588,10 @@ export class RepoLogProvider
     });
   }
 
+  public getParent(element: ILogTreeItem): ILogTreeItem | undefined {
+    return element.parent;
+  }
+
   public async getTreeItem(element: ILogTreeItem): Promise<TreeItem> {
     let ti: TreeItem;
     if (element.kind === LogTreeItemKind.Repo) {
@@ -447,7 +599,9 @@ export class RepoLogProvider
       const cached = this.getCached(element);
       ti = new TreeItem(
         svnTarget.toString(),
-        TreeItemCollapsibleState.Collapsed
+        this._filterController?.isActive
+          ? TreeItemCollapsibleState.Expanded
+          : TreeItemCollapsibleState.Collapsed
       );
       if (cached.persisted.userAdded) {
         ti.label = "∘ " + ti.label;
@@ -497,10 +651,61 @@ export class RepoLogProvider
     return ti;
   }
 
+  private async getRepoChildren(
+    cached: ICachedLog,
+    parent?: ILogTreeItem
+  ): Promise<ILogTreeItem[]> {
+    const limit = getLimit();
+    const filter = this._filterController?.filter;
+    if (filter?.range && this._filterController) {
+      const loaded = await this._filterController.ensureRangeEntries(cached);
+      if (!loaded) {
+        return [];
+      }
+      const matched = loaded.filter(entry =>
+        matchesHistoryFilter(entry, filter)
+      );
+      const result = transform(matched, LogTreeItemKind.Commit, parent);
+      insertBaseMarker(cached, matched, result);
+      appendRangeFooterItems(
+        result,
+        filter.range.label,
+        matched.length,
+        "svn.repolog.selectRange",
+        parent
+      );
+      return result;
+    }
+
+    const logentries = cached.entries;
+    if (logentries.length === 0) {
+      await fetchMore(cached);
+    }
+    const result = transform(logentries, LogTreeItemKind.Commit, parent);
+    insertBaseMarker(cached, logentries, result);
+    if (!cached.isComplete) {
+      appendBrowseFooterItems(
+        result,
+        limit,
+        [parent, true],
+        {
+          refresh: "svn.repolog.refresh",
+          selectRange: "svn.repolog.selectRange",
+          loadAll: "svn.repolog.loadAll"
+        },
+        parent
+      );
+    }
+    return result;
+  }
+
   public async getChildren(
     element: ILogTreeItem | undefined
   ): Promise<ILogTreeItem[]> {
     if (element === undefined) {
+      if (this.isSingleAutoRepository()) {
+        return this.getRepoChildren(this.getCached(undefined), undefined);
+      }
       return transform(
         Array.from(this.logCache.entries())
           .sort(([_lk, lv], [_rk, rv]): number => {
@@ -513,29 +718,12 @@ export class RepoLogProvider
         LogTreeItemKind.Repo
       );
     } else if (element.kind === LogTreeItemKind.Repo) {
-      const limit = getLimit();
-      const cached = this.getCached(element);
-      const logentries = cached.entries;
-      if (logentries.length === 0) {
-        await fetchMore(cached);
-      }
-      const result = transform(logentries, LogTreeItemKind.Commit, element);
-      insertBaseMarker(cached, logentries, result);
-      if (!cached.isComplete) {
-        const ti = new TreeItem(`Load another ${limit} revisions`);
-        ti.tooltip = "Paging size may be adjusted using log.length setting";
-        ti.command = {
-          command: "svn.repolog.refresh",
-          arguments: [element, true],
-          title: "refresh element"
-        };
-        ti.iconPath = new ThemeIcon("unfold");
-        result.push({ kind: LogTreeItemKind.TItem, data: ti });
-      }
-      return result;
+      return this.getRepoChildren(this.getCached(element), element);
     } else if (element.kind === LogTreeItemKind.Commit) {
       const commit = element.data as ISvnLogEntry;
-      return transform(commit.paths, LogTreeItemKind.CommitDetail, element);
+      const cached = this.getCached(element);
+      const paths = await ensureCommitPaths(cached, commit);
+      return transform(paths, LogTreeItemKind.CommitDetail, element);
     }
     return [];
   }

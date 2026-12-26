@@ -39,3 +39,5 @@ out/**
 !out/extension.js.LICENSE.txt
 .yarn/**
 eslint.config.js
+
+.agents/**

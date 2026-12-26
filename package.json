@@ -209,6 +209,30 @@
                 "icon": "$(trash)"
             },
             {
+                "command": "svn.itemlog.filter",
+                "category": "SVN",
+                "title": "Search File History",
+                "icon": "$(search)"
+            },
+            {
+                "command": "svn.itemlog.selectRange",
+                "category": "SVN",
+                "title": "Select File History Range",
+                "icon": "$(calendar)"
+            },
+            {
+                "command": "svn.itemlog.loadAll",
+                "category": "SVN",
+                "title": "Load All File History",
+                "icon": "$(cloud-download)"
+            },
+            {
+                "command": "svn.itemlog.clearFilter",
+                "category": "SVN",
+                "title": "Clear File History Filter",
+                "icon": "$(clear-all)"
+            },
+            {
                 "command": "svn.itemlog.copymsg",
                 "category": "SVN",
                 "title": "Copy message"
@@ -341,6 +365,30 @@
                 "command": "svn.repolog.copymsg",
                 "category": "SVN",
                 "title": "Copy message"
+            },
+            {
+                "command": "svn.repolog.filter",
+                "category": "SVN",
+                "title": "Search History",
+                "icon": "$(search)"
+            },
+            {
+                "command": "svn.repolog.selectRange",
+                "category": "SVN",
+                "title": "Select History Range",
+                "icon": "$(calendar)"
+            },
+            {
+                "command": "svn.repolog.loadAll",
+                "category": "SVN",
+                "title": "Load All History",
+                "icon": "$(cloud-download)"
+            },
+            {
+                "command": "svn.repolog.clearFilter",
+                "category": "SVN",
+                "title": "Clear History Filter",
+                "icon": "$(clear-all)"
             },
             {
                 "command": "svn.repolog.copyrevision",
@@ -532,11 +580,23 @@
                     "when": "false"
                 },
                 {
+                    "command": "svn.itemlog.clearFilter",
+                    "when": "false"
+                },
+                {
                     "command": "svn.itemlog.copymsg",
                     "when": "false"
                 },
                 {
                     "command": "svn.itemlog.copyrevision",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.itemlog.filter",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.itemlog.loadAll",
                     "when": "false"
                 },
                 {
@@ -553,6 +613,10 @@
                 },
                 {
                     "command": "svn.itemlog.refresh",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.itemlog.selectRange",
                     "when": "false"
                 },
                 {
@@ -624,11 +688,23 @@
                     "when": "false"
                 },
                 {
+                    "command": "svn.repolog.clearFilter",
+                    "when": "false"
+                },
+                {
                     "command": "svn.repolog.copymsg",
                     "when": "false"
                 },
                 {
                     "command": "svn.repolog.copyrevision",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.repolog.filter",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.repolog.loadAll",
                     "when": "false"
                 },
                 {
@@ -645,6 +721,10 @@
                 },
                 {
                     "command": "svn.repolog.refresh",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.repolog.selectRange",
                     "when": "false"
                 },
                 {
@@ -723,19 +803,49 @@
                     "group": "navigation"
                 },
                 {
+                    "command": "svn.repolog.filter",
+                    "when": "view == repolog",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "svn.repolog.selectRange",
+                    "when": "view == repolog",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "svn.repolog.clearFilter",
+                    "when": "view == repolog && svn.repolog.filtered",
+                    "group": "navigation@3"
+                },
+                {
                     "command": "svn.repolog.refresh",
                     "when": "view == repolog",
-                    "group": "navigation"
+                    "group": "navigation@4"
                 },
                 {
                     "command": "svn.repolog.addrepolike",
                     "when": "view == repolog",
-                    "group": "navigation"
+                    "group": "navigation@5"
+                },
+                {
+                    "command": "svn.itemlog.filter",
+                    "when": "view == itemlog",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "svn.itemlog.selectRange",
+                    "when": "view == itemlog",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "svn.itemlog.clearFilter",
+                    "when": "view == itemlog && svn.itemlog.filtered",
+                    "group": "navigation@3"
                 },
                 {
                     "command": "svn.itemlog.refresh",
                     "when": "view == itemlog",
-                    "group": "navigation"
+                    "group": "navigation@4"
                 },
                 {
                     "command": "svn.branchchanges.refresh",
@@ -1064,7 +1174,7 @@
                 {
                     "command": "svn.openFile",
                     "group": "navigation",
-                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && isInDiffEditor && resourceScheme != extension && resourceScheme != merge-conflicts.conflicts-diff"
+                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && ((isInDiffEditor && resourceScheme != extension && resourceScheme != merge-conflicts.conflicts-diff) || resourceScheme == tempsvnfs)"
                 },
                 {
                     "command": "svn.openChangeBase",
@@ -1431,6 +1541,65 @@
                     "type": "boolean",
                     "description": "Show revision indicators in the editor gutter while SVN blame is active",
                     "default": true,
+                    "scope": "resource"
+                },
+                "svn.blame.authorSeparator": {
+                    "type": "string",
+                    "description": "Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name)",
+                    "default": "@",
+                    "scope": "resource"
+                },
+                "svn.blame.columnWidth": {
+                    "type": "integer",
+                    "description": "Fixed width (in characters) of the left-side file blame column; author truncation adjusts automatically to keep revisions aligned",
+                    "default": 26,
+                    "minimum": 12,
+                    "maximum": 80,
+                    "scope": "resource"
+                },
+                "svn.blame.compactConsecutiveLines": {
+                    "type": "boolean",
+                    "description": "Compact consecutive lines from the same revision in the file blame column so only the first line of each block displays the label",
+                    "default": false,
+                    "scope": "resource"
+                },
+                "svn.blame.authorBackgroundOpacity": {
+                    "type": "number",
+                    "description": "Opacity (0 to 1) of the author color background and author gutter bar in file blame mode; set to 0 to hide both",
+                    "default": 0.2,
+                    "minimum": 0,
+                    "maximum": 1,
+                    "scope": "resource"
+                },
+                "svn.blame.authorPalette": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Custom list of 6-digit hex colors (for example #4D8BFF) for blame author colors; leave empty to use the built-in palette",
+                    "default": [],
+                    "scope": "resource"
+                },
+                "svn.blame.inline": {
+                    "type": "boolean",
+                    "description": "Show inline blame annotation (author, date, revision) at the end of the active line while SVN blame is active",
+                    "default": true,
+                    "scope": "resource"
+                },
+                "svn.blame.ignoreWhitespace": {
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "eol",
+                        "none"
+                    ],
+                    "enumDescriptions": [
+                        "Ignore all whitespace and end-of-line changes (-x \"-w --ignore-eol-style\")",
+                        "Ignore only end-of-line style changes (-x \"--ignore-eol-style\")",
+                        "Do not ignore whitespace changes"
+                    ],
+                    "description": "Whitespace handling passed to svn blame",
+                    "default": "all",
                     "scope": "resource"
                 }
             }

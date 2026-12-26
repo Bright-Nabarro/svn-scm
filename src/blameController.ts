@@ -1,7 +1,10 @@
+import * as path from "path";
 import {
   commands,
   Disposable,
+  env,
   languages,
+  ProgressLocation,
   TextDocument,
   TextDocumentChangeEvent,
   TextEditor,
@@ -10,6 +13,7 @@ import {
   workspace
 } from "vscode";
 import { BlameSession } from "./blameSession";
+import { SvnBlameLine } from "./parser/blameParser";
 import { Repository } from "./repository";
 import {
   RepositoryResolution,
@@ -17,7 +21,13 @@ import {
 } from "./source_control_manager";
 import { SvnCancellationError } from "./svnProcess";
 import { canBlameStatus } from "./blameEligibility";
-import { Status } from "./common/types";
+import { Status, SvnUriAction } from "./common/types";
+import {
+  blameAuthorPalette,
+  BlameIgnoreWhitespace,
+  blameIgnoreWhitespace
+} from "./helpers/settingValues";
+import { toSvnUri } from "./uri";
 
 interface PendingBlame {
   repository?: Repository;
@@ -51,6 +61,36 @@ export class BlameController implements Disposable {
       commands.registerCommand(
         "svn.blame.toggleFileBlameColumn",
         (resource?: { uri?: Uri }) => this.toggleFileBlameColumn(resource?.uri)
+      ),
+      commands.registerCommand(
+        "svn.blame.copyRevision",
+        async (revision?: string) => {
+          if (typeof revision === "string" && /^\d+$/.test(revision)) {
+            await env.clipboard.writeText(revision);
+          }
+        }
+      ),
+      commands.registerCommand(
+        "svn.blame.openRevisionLog",
+        async (workspaceRoot?: string, revision?: string) => {
+          if (
+            typeof workspaceRoot !== "string" ||
+            !workspaceRoot ||
+            typeof revision !== "string" ||
+            !/^\d+$/.test(revision)
+          ) {
+            return;
+          }
+          const resource = toSvnUri(
+            Uri.file(workspaceRoot),
+            SvnUriAction.LOG_REVISION,
+            { revision: Number(revision) }
+          );
+          const uri = resource.with({
+            path: path.posix.join(resource.path, "svn.log")
+          });
+          await commands.executeCommand<void>("vscode.open", uri);
+        }
       ),
       languages.registerHoverProvider(
         { scheme: "file" },
@@ -97,6 +137,36 @@ export class BlameController implements Disposable {
           for (const editor of window.visibleTextEditors) {
             this.sessionFor(editor)?.render(editor);
           }
+        }
+        const affectsAuthorPalette = event.affectsConfiguration(
+          "svn.blame.authorPalette"
+        );
+        const affectsDisplay =
+          affectsAuthorPalette ||
+          event.affectsConfiguration("svn.blame.authorSeparator") ||
+          event.affectsConfiguration("svn.blame.columnWidth") ||
+          event.affectsConfiguration("svn.blame.compactConsecutiveLines") ||
+          event.affectsConfiguration("svn.blame.authorBackgroundOpacity") ||
+          event.affectsConfiguration("svn.blame.inline");
+        if (affectsDisplay) {
+          const updatedPaletteSessions = new Set<BlameSession>();
+          for (const editor of window.visibleTextEditors) {
+            const session = this.sessionFor(editor);
+            if (!session) continue;
+            if (affectsAuthorPalette && !updatedPaletteSessions.has(session)) {
+              const palette = blameAuthorPalette(
+                workspace
+                  .getConfiguration("svn", editor.document.uri)
+                  .get("blame.authorPalette")
+              );
+              session.updateAuthorPalette(palette);
+              updatedPaletteSessions.add(session);
+            }
+            session.refreshDecorations(editor);
+          }
+        }
+        if (event.affectsConfiguration("svn.blame.ignoreWhitespace")) {
+          this.reloadActiveSessions();
         }
         if (event.affectsConfiguration("svn.blame.auto")) {
           void this.onActiveEditor(window.activeTextEditor);
@@ -315,11 +385,10 @@ export class BlameController implements Disposable {
     const file = editor.document.uri.fsPath;
     const pending = this.pendingBlame.get(file);
     if (pending) {
-      pending.fileBlame = !(pending.fileBlame ?? false);
-      if (!pending.fileBlame && !pending.blame) {
-        pending.controller.abort();
-        this.pendingBlame.delete(file);
+      if (pending.fileBlame) {
+        return;
       }
+      pending.fileBlame = true;
       return;
     }
 
@@ -442,17 +511,33 @@ export class BlameController implements Disposable {
         request.repository = repository;
       }
 
-      const lines = await repository.blame(file, request.controller.signal);
+      const config = workspace.getConfiguration("svn", document.uri);
+      const ignoreWhitespace = blameIgnoreWhitespace(
+        config.get("blame.ignoreWhitespace")
+      );
+      const lines = await this.runBlame(
+        repository,
+        file,
+        request,
+        ignoreWhitespace,
+        interactive
+      );
       if (!this.isRequestCurrent(file, request, document, documentVersion)) {
         return;
       }
 
+      const authorPalette = blameAuthorPalette(
+        workspace
+          .getConfiguration("svn", document.uri)
+          .get("blame.authorPalette")
+      );
       const session = new BlameSession(
         repository,
         lines,
         request.fileBlame ?? false,
         request.blame ?? false,
-        request.fileBlameColumnVisible ?? true
+        request.fileBlameColumnVisible ?? true,
+        authorPalette
       );
       this.sessions.set(file, session);
 
@@ -491,6 +576,69 @@ export class BlameController implements Disposable {
     }
   }
 
+  private async runBlame(
+    repository: Repository,
+    file: string,
+    request: PendingBlame,
+    ignoreWhitespace: BlameIgnoreWhitespace,
+    showProgress: boolean
+  ): Promise<SvnBlameLine[]> {
+    const execute = (): Promise<SvnBlameLine[]> => {
+      const { signal } = request.controller;
+      if (signal.aborted) {
+        return Promise.reject(new SvnCancellationError());
+      }
+      return new Promise<SvnBlameLine[]>((resolve, reject) => {
+        const onAbort = () => reject(new SvnCancellationError());
+        signal.addEventListener("abort", onAbort, { once: true });
+        repository.blame(file, signal, ignoreWhitespace).then(
+          lines => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(lines);
+          },
+          error => {
+            signal.removeEventListener("abort", onAbort);
+            reject(error);
+          }
+        );
+      });
+    };
+
+    if (!showProgress) {
+      return execute();
+    }
+
+    const fileName = path.basename(file);
+    const title = request.fileBlame
+      ? `Loading SVN File Blame (${fileName})`
+      : `Loading SVN Blame (${fileName})`;
+
+    return window.withProgress(
+      {
+        location: ProgressLocation.Notification,
+        title,
+        cancellable: true
+      },
+      async (_progress, token) => {
+        const cancel = () => {
+          if (this.pendingBlame.get(file) === request) {
+            this.pendingBlame.delete(file);
+          }
+          request.controller.abort();
+        };
+        const subscription = token.onCancellationRequested(cancel);
+        if (token.isCancellationRequested) {
+          cancel();
+        }
+        try {
+          return await execute();
+        } finally {
+          subscription.dispose();
+        }
+      }
+    );
+  }
+
   private onDocumentChange(event: TextDocumentChangeEvent): void {
     const file = event.document.uri.fsPath;
     const pending = this.pendingBlame.get(file);
@@ -511,6 +659,39 @@ export class BlameController implements Disposable {
 
     if (!event.document.isDirty) {
       this.restartAutoBlame(event.document, pending);
+    }
+  }
+
+  private reloadActiveSessions(): void {
+    const reloaded = new Set<string>();
+    for (const editor of window.visibleTextEditors) {
+      const document = editor.document;
+      if (document.uri.scheme !== "file" || document.isDirty) {
+        continue;
+      }
+      const file = document.uri.fsPath;
+      if (reloaded.has(file)) {
+        continue;
+      }
+      const session = this.sessions.get(file);
+      if (!session) {
+        continue;
+      }
+      const fileBlameEnabled = session.isFileBlameEnabled();
+      const blameEnabled = session.isBlameEnabled();
+      if (!fileBlameEnabled && !blameEnabled) {
+        continue;
+      }
+      const fileBlameColumnVisible = session.isFileBlameColumnVisible();
+      reloaded.add(file);
+      this.clear(file);
+      void this.show(
+        editor,
+        false,
+        fileBlameEnabled,
+        blameEnabled,
+        fileBlameColumnVisible
+      );
     }
   }
 

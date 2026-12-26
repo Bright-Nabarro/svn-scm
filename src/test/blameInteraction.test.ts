@@ -11,6 +11,7 @@ import {
   languages,
   MarkdownString,
   Position,
+  ProgressLocation,
   Range,
   TextEditor,
   Uri,
@@ -20,6 +21,7 @@ import {
 import { BlameController } from "../blameController";
 import { BLAME_AUTHOR_PALETTE } from "../blameAuthorColors";
 import {
+  activeBlameHoverMarkdown,
   BlameDecorations,
   blameHoverMarkdown,
   FILE_BLAME_AUTHOR_BAR_WIDTH_PX,
@@ -29,6 +31,7 @@ import { BlameSession } from "../blameSession";
 import { SvnBlameLine } from "../parser/blameParser";
 import { Repository } from "../repository";
 import { SourceControlManager } from "../source_control_manager";
+import { SvnCancellationError } from "../svnProcess";
 import { ISvnLogEntry, Status } from "../common/types";
 import { activeExtension, EXTENSION_ID } from "./testUtil";
 
@@ -184,6 +187,34 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("colors adjacent authors distinctly across the full session blame sequence", () => {
+    const lines = [
+      ...Array.from({ length: BLAME_AUTHOR_PALETTE.length + 1 }, (_, i) => ({
+        line: i + 1,
+        revision: String(i + 1),
+        author: `author-${i}`
+      })),
+      {
+        line: BLAME_AUTHOR_PALETTE.length + 2,
+        revision: String(BLAME_AUTHOR_PALETTE.length + 2),
+        author: "author-0"
+      }
+    ];
+    const session = new BlameSession({} as Repository, lines);
+
+    try {
+      const colors = session.getAuthorColors();
+      assert.strictEqual(colors.get("author-0"), BLAME_AUTHOR_PALETTE[0]);
+      assert.strictEqual(colors.get("author-9"), BLAME_AUTHOR_PALETTE[9]);
+      assert.strictEqual(
+        colors.get(`author-${BLAME_AUTHOR_PALETTE.length}`),
+        BLAME_AUTHOR_PALETTE[1]
+      );
+    } finally {
+      session.dispose();
+    }
+  });
+
   test("passes session author colors when rendering file blame", () => {
     const session = new BlameSession(
       {} as Repository,
@@ -247,7 +278,12 @@ suite("Blame interaction", () => {
       clearAuthorGutter() {},
       renderGutter() {},
       dispose() {},
-      renderActive: (target: TextEditor, _blame: unknown, message?: string) => {
+      renderActive: (
+        target: TextEditor,
+        _blame: unknown,
+        entry?: ISvnLogEntry | string
+      ) => {
+        const message = typeof entry === "string" ? entry : entry?.msg;
         rendered.push([target.selection.active.line, message]);
       }
     };
@@ -398,7 +434,8 @@ suite("Blame interaction", () => {
       for (const icon of icons) {
         assert.match(icon, /<rect /);
         assert.doesNotMatch(icon, /<circle /);
-        assert.match(icon, /fill-opacity="0\.6"/);
+        assert.match(icon, /preserveAspectRatio="none"/);
+        assert.match(icon, /fill-opacity="0\.2"/);
         assert.match(
           icon,
           new RegExp(`width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}"`)
@@ -407,7 +444,11 @@ suite("Blame interaction", () => {
       assert.ok(icons.some(icon => icon.includes("rgb(17,34,51)")));
       assert.ok(icons.some(icon => icon.includes("rgb(68,85,102)")));
       assert.ok(
-        gutterTypes.every(definition => definition.gutterIconSize === "contain")
+        gutterTypes.every(
+          definition =>
+            definition.gutterIconSize ===
+            `${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}px 100%`
+        )
       );
     } finally {
       decorations.dispose();
@@ -574,21 +615,24 @@ suite("Blame interaction", () => {
         .map(item => {
           const before = (
             item as {
-              renderOptions?: { before?: { backgroundColor?: string } };
+              renderOptions?: {
+                before?: { contentText?: string; backgroundColor?: string };
+              };
             }
           ).renderOptions?.before;
           return {
             line: item.range!.start.line + 1,
+            hasLabel: typeof before?.contentText === "string",
             backgroundColor: before?.backgroundColor
           };
         });
       items.sort((left, right) => left.line - right.line);
       assert.deepStrictEqual(items, [
-        { line: 1, backgroundColor: "rgba(17, 34, 51, 0.2)" },
-        { line: 2, backgroundColor: "rgba(17, 34, 51, 0.2)" },
-        { line: 3, backgroundColor: "rgba(68, 85, 102, 0.2)" },
-        { line: 4, backgroundColor: "transparent" },
-        { line: 5, backgroundColor: "rgba(17, 34, 51, 0.2)" }
+        { line: 1, hasLabel: true, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 2, hasLabel: true, backgroundColor: "rgba(17, 34, 51, 0.2)" },
+        { line: 3, hasLabel: true, backgroundColor: "rgba(68, 85, 102, 0.2)" },
+        { line: 4, hasLabel: false, backgroundColor: "transparent" },
+        { line: 5, hasLabel: true, backgroundColor: "rgba(17, 34, 51, 0.2)" }
       ]);
     } finally {
       decorations.dispose();
@@ -619,6 +663,297 @@ suite("Blame interaction", () => {
     } finally {
       decorations.dispose();
       (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("renders active-line inline blame with author, date, and revision", () => {
+    const definitions: Array<{ after?: { contentText?: string } }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(options as { after?: { contentText?: string } });
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/active-inline.txt", [0], 1);
+    try {
+      decorations.renderActive(target.editor, {
+        line: 1,
+        revision: "42",
+        author: "alice@example.com",
+        date: "2025-01-02T03:04:05Z"
+      });
+      assert.equal(definitions.length, 1);
+      assert.strictEqual(
+        definitions[0].after?.contentText,
+        "  alice · 2025/01/02 · r42"
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("renders expanded commit panel markdown for right-side hover while keeping left hover concise", () => {
+    const line: SvnBlameLine = {
+      line: 1,
+      revision: "2755",
+      author: "wang.fang@fintech.cn",
+      date: "2022-09-06T03:44:33.000000Z"
+    };
+    const logEntry: ISvnLogEntry = {
+      revision: "2755",
+      author: "wang.fang@fintech.cn",
+      date: "2022-09-06T03:44:33.000000Z",
+      msg: "feat(auth): harden token check\n\nReviewed-by: alice",
+      paths: Array.from({ length: 12 }, (_, index) => ({
+        _: `/trunk/src/file-${index}.ts`,
+        action: index === 0 ? "A" : "M",
+        kind: "file"
+      }))
+    };
+
+    const loadingMd = activeBlameHoverMarkdown(line, { loading: true });
+    assert.match(loadingMd.value, /Loading commit details/);
+    assert.strictEqual(loadingMd.supportThemeIcons, true);
+
+    const expandedMd = activeBlameHoverMarkdown(line, {
+      log: logEntry,
+      workspaceRoot: "/tmp/wc"
+    });
+    assert.ok(expandedMd.value.includes(mdText("wang.fang@fintech.cn")));
+    assert.match(expandedMd.value, /`r2755`/);
+    assert.ok(
+      expandedMd.value.includes(mdText("feat(auth): harden token check"))
+    );
+    assert.ok(expandedMd.value.includes(mdText("Reviewed-by: alice")));
+    assert.doesNotMatch(expandedMd.value, /Changed Files/);
+    assert.match(expandedMd.value, /command:svn\.blame\.copyRevision/);
+    assert.match(expandedMd.value, /command:svn\.blame\.openRevisionLog/);
+    assert.deepStrictEqual(expandedMd.isTrusted, {
+      enabledCommands: ["svn.blame.copyRevision", "svn.blame.openRevisionLog"]
+    });
+
+    const leftMd = fileBlameHoverMarkdown(line, logEntry.msg);
+    assert.doesNotMatch(leftMd.value, /Changed Files/);
+    assert.doesNotMatch(leftMd.value, /command:svn\.blame/);
+  });
+
+  test("skips blameLog lookup in BlameSession.select when svn.blame.inline is disabled", async () => {
+    let calls = 0;
+    const originalGetConfig = workspace.getConfiguration;
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string) => (key === "blame.inline" ? false : undefined)
+    });
+    const session = new BlameSession(
+      {
+        blameLog: async () => {
+          calls++;
+          return {
+            revision: "7",
+            author: "alice",
+            date: "2025-01-01T00:00:00Z",
+            msg: "should not load",
+            paths: []
+          };
+        }
+      } as unknown as Repository,
+      [{ line: 1, revision: "7", author: "alice" }],
+      true,
+      false
+    );
+    const target = editor("/blame/inline-disabled.txt");
+    try {
+      await session.select(target);
+      assert.strictEqual(calls, 0);
+    } finally {
+      session.dispose();
+      (workspace as any).getConfiguration = originalGetConfig;
+    }
+  });
+
+  test("honors svn.blame.authorSeparator when rendering active and file blame labels", () => {
+    const definitions: Array<{ after?: { contentText?: string } }> = [];
+    const originalCreate = window.createTextEditorDecorationType;
+    const originalGetConfig = workspace.getConfiguration;
+    let configuredSeparator = "";
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(options as { after?: { contentText?: string } });
+      return { dispose() {} };
+    };
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string) =>
+        key === "blame.authorSeparator" ? configuredSeparator : undefined
+    });
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/author-sep.txt", [0], 1);
+    const line: SvnBlameLine = {
+      line: 1,
+      revision: "42",
+      author: "zhang.wei@acme-corp.com",
+      date: "2025-01-02T03:04:05Z"
+    };
+    try {
+      decorations.renderActive(target.editor, line);
+      assert.strictEqual(
+        definitions[0].after?.contentText,
+        "  zhang.wei@acme-corp.com · 2025/01/02 · r42"
+      );
+
+      configuredSeparator = ".";
+      decorations.renderActive(target.editor, line);
+      assert.strictEqual(
+        definitions[1].after?.contentText,
+        "  zhang · 2025/01/02 · r42"
+      );
+
+      decorations.renderFileBlame(target.editor, [line], true);
+      const leaderCall = target.calls.find(call =>
+        call.ranges.some(
+          item =>
+            typeof (
+              item as { renderOptions?: { before?: { contentText?: string } } }
+            ).renderOptions?.before?.contentText === "string"
+        )
+      );
+      assert.ok(leaderCall);
+      const label = (
+        leaderCall.ranges[0] as {
+          renderOptions?: { before?: { contentText?: string } };
+        }
+      ).renderOptions?.before?.contentText;
+      assert.ok(label?.startsWith("zhang\u00a0"));
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = originalCreate;
+      (workspace as any).getConfiguration = originalGetConfig;
+    }
+  });
+
+  test("applies columnWidth, compactConsecutiveLines, authorBackgroundOpacity, and inline settings", () => {
+    const created: Array<{
+      options: {
+        before?: { width?: string };
+        after?: { contentText?: string };
+        gutterIconPath?: Uri;
+      };
+      disposed: boolean;
+    }> = [];
+    const originalCreate = window.createTextEditorDecorationType;
+    const originalGetConfig = workspace.getConfiguration;
+    const settings: Record<string, unknown> = {
+      "blame.columnWidth": 36,
+      "blame.compactConsecutiveLines": true,
+      "blame.authorBackgroundOpacity": 0,
+      "blame.inline": false
+    };
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      const entry = {
+        options: options as {
+          before?: { width?: string };
+          after?: { contentText?: string };
+          gutterIconPath?: Uri;
+        },
+        disposed: false
+      };
+      created.push(entry);
+      return {
+        dispose() {
+          entry.disposed = true;
+        }
+      };
+    };
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string, defaultValue?: unknown) =>
+        key in settings ? settings[key] : defaultValue
+    });
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/all-settings.txt", [0, 1], 2);
+    const lines: SvnBlameLine[] = [
+      {
+        line: 1,
+        revision: "5",
+        author: "alexander.maximilian@core-systems.org",
+        date: "2025-01-02T03:04:05Z"
+      },
+      {
+        line: 2,
+        revision: "5",
+        author: "alexander.maximilian@core-systems.org",
+        date: "2025-01-02T03:04:05Z"
+      }
+    ];
+    const colors = new Map([
+      ["alexander.maximilian@core-systems.org", "#112233"]
+    ]);
+    try {
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      const columnTypes = created.filter(item => item.options.before);
+      assert.equal(columnTypes.length, 2);
+      assert.ok(
+        columnTypes.every(item => item.options.before?.width === "36ch")
+      );
+
+      const rangeItems = target.calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => {
+          const before = (
+            item as {
+              renderOptions?: {
+                before?: { contentText?: string; backgroundColor?: string };
+              };
+            }
+          ).renderOptions?.before;
+          return {
+            line: item.range!.start.line + 1,
+            contentText: before?.contentText,
+            backgroundColor: before?.backgroundColor
+          };
+        });
+      rangeItems.sort((a, b) => a.line - b.line);
+      assert.equal(rangeItems.length, 2);
+      assert.ok(rangeItems[0].contentText?.startsWith("alexander.maximilian"));
+      assert.strictEqual(rangeItems[1].contentText, undefined);
+      assert.strictEqual(rangeItems[0].backgroundColor, "transparent");
+      assert.strictEqual(rangeItems[1].backgroundColor, "transparent");
+
+      // Changing columnWidth disposes old column decoration types and creates new width.
+      // Changing authorBackgroundOpacity updates both row background and author gutter opacity.
+      assert.ok(created.every(item => !item.options.gutterIconPath));
+      settings["blame.columnWidth"] = 20;
+      settings["blame.authorBackgroundOpacity"] = 0.55;
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      assert.ok(columnTypes.every(item => item.disposed));
+      assert.ok(created.some(item => item.options.before?.width === "20ch"));
+      const gutterCreated = created.filter(item => item.options.gutterIconPath);
+      assert.equal(gutterCreated.length, 1);
+      assert.match(
+        decodeURIComponent(gutterCreated[0].options.gutterIconPath!.toString()),
+        /fill-opacity="0\.55"/
+      );
+
+      // Setting opacity back to 0 disposes existing author gutter decorations.
+      settings["blame.authorBackgroundOpacity"] = 0;
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      assert.equal(gutterCreated[0].disposed, true);
+
+      // inline=false suppresses active-line decoration.
+      decorations.renderActive(target.editor, lines[0]);
+      assert.ok(created.every(item => !item.options.after));
+
+      settings["blame.inline"] = true;
+      decorations.renderActive(target.editor, lines[0]);
+      assert.ok(
+        created.some(
+          item =>
+            item.options.after?.contentText ===
+            "  alexander.maximilian · 2025/01/02 · r5"
+        )
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = originalCreate;
+      (workspace as any).getConfiguration = originalGetConfig;
     }
   });
 
@@ -831,6 +1166,11 @@ suite("Blame interaction", () => {
       [0],
       6
     );
+    const originalGetConfiguration = workspace.getConfiguration;
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string, defaultValue?: unknown) =>
+        key === "blame.compactConsecutiveLines" ? true : defaultValue
+    });
     const decorations = new BlameDecorations();
     try {
       decorations.renderFileBlame(
@@ -864,6 +1204,7 @@ suite("Blame interaction", () => {
       assert.notStrictEqual(byLine.get(2), byLine.get(4));
       assert.notStrictEqual(byLine.get(2), byLine.get(6));
     } finally {
+      (workspace as any).getConfiguration = originalGetConfiguration;
       decorations.dispose();
     }
   });
@@ -1182,11 +1523,9 @@ suite("Blame interaction", () => {
       assert.ok(updatedHover.includes(mdText("r42")));
       assert.ok(updatedHover.includes(mdText("alice")));
       assert.ok(updatedHover.includes(mdText(dateText)));
-      assert.ok(
-        updatedHover.includes(
-          mdText("Fix crash\n\nKeep multiline body\nsecond line")
-        )
-      );
+      assert.ok(updatedHover.includes(mdText("Fix crash")));
+      assert.ok(updatedHover.includes(mdText("Keep multiline body")));
+      assert.ok(updatedHover.includes(mdText("second line")));
       assert.strictEqual(updatedHover.includes("\r"), false);
     } finally {
       session.dispose();
@@ -1389,9 +1728,12 @@ suite("Blame interaction", () => {
       renderActive: (
         _target: TextEditor,
         blame: SvnBlameLine,
-        message?: string
+        log?: ISvnLogEntry | string
       ) => {
-        rendered.push([blame.revision, message]);
+        rendered.push([
+          blame.revision,
+          typeof log === "string" ? log : log?.msg
+        ]);
       }
     };
     const target = recordingEditor("/blame/dedupe-cancel.txt", [0, 1], 2);
@@ -2152,7 +2494,7 @@ suite("Blame interaction", () => {
       assert.equal(session.isFileBlameEnabled(), true);
     });
 
-    test("cancels a pending file blame request when file blame is toggled off", async () => {
+    test("ignores a repeated file blame toggle while file blame is still pending", async () => {
       const blame = deferred<SvnBlameLine[]>();
       const target = fullEditor("/blame/cancel-file.txt");
       const file = target.document.uri.fsPath;
@@ -2172,11 +2514,13 @@ suite("Blame interaction", () => {
       await (
         commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
       )();
-      assert.equal((controller as any).pendingBlame.has(file), false);
+      assert.equal((controller as any).pendingBlame.has(file), true);
 
       blame.resolve([{ line: 1, revision: "-" }]);
       await open;
-      assert.equal((controller as any).sessions.has(file), false);
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
     });
 
     test("cancels a pending ordinary blame request when blame is toggled off", async () => {
@@ -2608,6 +2952,310 @@ suite("Blame interaction", () => {
         { fileBlame: 6, gutter: 1, select: 1 },
         { fileBlame: 6, gutter: 1, select: 1 }
       ]);
+    });
+
+    test("refreshes visible blame sessions when svn.blame.authorSeparator changes", () => {
+      const target = fullEditor("/blame/config-sep.txt");
+      let refreshed = 0;
+      visibleEditors.push(target);
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        refreshDecorations(editorArg: TextEditor) {
+          if (editorArg === target) refreshed++;
+        },
+        dispose() {}
+      });
+
+      listeners.get("onDidChangeConfiguration")!({
+        affectsConfiguration: (section: string) =>
+          section === "svn.blame.authorSeparator"
+      });
+
+      assert.strictEqual(refreshed, 1);
+    });
+
+    test("updates author palette and reloads clean sessions on ignoreWhitespace change", async () => {
+      const target = fullEditor("/blame/config-palette-ws.txt");
+      const file = target.document.uri.fsPath;
+      const whitespaceArgsSeen: Array<string | undefined> = [];
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async (
+          _file: string,
+          _signal?: AbortSignal,
+          ignoreWhitespace?: string
+        ) => {
+          whitespaceArgsSeen.push(ignoreWhitespace);
+          return [{ line: 1, revision: "1", author: "alice" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+      visibleEditors.push(target);
+
+      const settings: Record<string, unknown> = {
+        "blame.auto": false,
+        "blame.authorPalette": ["#112233", "#445566"],
+        "blame.ignoreWhitespace": "eol"
+      };
+      stub(workspace, "getConfiguration", () => ({
+        get: (key: string, defaultValue?: unknown) =>
+          key in settings ? settings[key] : defaultValue
+      }));
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+      assert.deepStrictEqual(whitespaceArgsSeen, ["eol"]);
+      assert.strictEqual(first.getAuthorColors().get("alice"), "#112233");
+
+      settings["blame.authorPalette"] = ["#AABBCC"];
+      listeners.get("onDidChangeConfiguration")!({
+        affectsConfiguration: (section: string) =>
+          section === "svn.blame.authorPalette"
+      });
+      assert.strictEqual(first.getAuthorColors().get("alice"), "#AABBCC");
+
+      settings["blame.ignoreWhitespace"] = "none";
+      listeners.get("onDidChangeConfiguration")!({
+        affectsConfiguration: (section: string) =>
+          section === "svn.blame.ignoreWhitespace"
+      });
+      const second = await waitForReplacementSession(file, first);
+      assert.ok(second);
+      assert.deepStrictEqual(whitespaceArgsSeen, ["eol", "none"]);
+      assert.strictEqual(second.isFileBlameEnabled(), true);
+    });
+
+    test("shows a cancellable notification progress bar and ignores duplicate Toggle File Blame clicks while loading", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      let blameCalls = 0;
+      let aborted = false;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async (_file: string, signal?: AbortSignal) => {
+          blameCalls++;
+          signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+          return blame.promise;
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      const target = fullEditor("/blame/progress-dup.txt");
+      const file = target.document.uri.fsPath;
+      active = target;
+
+      const progressStarts: Array<{
+        location: ProgressLocation;
+        title?: string;
+        cancellable?: boolean;
+      }> = [];
+      let progressFinished = 0;
+      stub(
+        window,
+        "withProgress",
+        async (
+          options: {
+            location: ProgressLocation;
+            title?: string;
+            cancellable?: boolean;
+          },
+          task: (
+            progress: { report: () => void },
+            token: {
+              isCancellationRequested: boolean;
+              onCancellationRequested: (listener: () => void) => Disposable;
+            }
+          ) => Promise<unknown>
+        ) => {
+          progressStarts.push(options);
+          try {
+            return await task(
+              { report() {} },
+              {
+                isCancellationRequested: false,
+                onCancellationRequested: () => new Disposable(() => {})
+              }
+            );
+          } finally {
+            progressFinished++;
+          }
+        }
+      );
+
+      const first = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(blameCalls, 1);
+      assert.equal(progressStarts.length, 1);
+      assert.strictEqual(
+        progressStarts[0].location,
+        ProgressLocation.Notification
+      );
+      assert.strictEqual(progressStarts[0].cancellable, true);
+      assert.match(progressStarts[0].title ?? "", /progress-dup\.txt/);
+      assert.equal(progressFinished, 0);
+
+      // Repeated Toggle File Blame clicks during loading must be ignored.
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal(blameCalls, 1);
+      assert.equal(aborted, false);
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      blame.resolve([{ line: 1, revision: "5", author: "alice" }]);
+      await first;
+
+      assert.equal(progressFinished, 1);
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+    });
+
+    test("cancels pending File Blame from the progress notification or Hide Blame", async () => {
+      const errorMessages: string[] = [];
+      stub(window, "showErrorMessage", (message: string) => {
+        errorMessages.push(message);
+        return Promise.resolve(undefined);
+      });
+
+      let abortCount = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async (_file: string, signal?: AbortSignal) =>
+          new Promise<SvnBlameLine[]>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => {
+              abortCount++;
+              reject(new SvnCancellationError());
+            });
+          })
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+
+      let cancelProgress: (() => void) | undefined;
+      let progressFinished = 0;
+      stub(
+        window,
+        "withProgress",
+        async (
+          _options: unknown,
+          task: (
+            progress: { report: () => void },
+            token: {
+              isCancellationRequested: boolean;
+              onCancellationRequested: (listener: () => void) => Disposable;
+            }
+          ) => Promise<unknown>
+        ) => {
+          const emitter = new EventEmitter<void>();
+          cancelProgress = () => emitter.fire();
+          try {
+            return await task(
+              { report() {} },
+              {
+                isCancellationRequested: false,
+                onCancellationRequested: listener => emitter.event(listener)
+              }
+            );
+          } finally {
+            emitter.dispose();
+            progressFinished++;
+          }
+        }
+      );
+
+      // 1. Cancel from progress notification button
+      const firstTarget = fullEditor("/blame/progress-cancel.txt");
+      active = firstTarget;
+      const firstRun = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(cancelProgress);
+      cancelProgress!();
+      await firstRun;
+
+      assert.equal(abortCount, 1);
+      assert.equal(progressFinished, 1);
+      assert.equal(
+        (controller as any).sessions.has(firstTarget.document.uri.fsPath),
+        false
+      );
+      assert.equal(
+        (controller as any).pendingBlame.has(firstTarget.document.uri.fsPath),
+        false
+      );
+
+      // 2. Cancel via SVN: Hide Blame while loading
+      const secondTarget = fullEditor("/blame/progress-hide.txt");
+      active = secondTarget;
+      const secondRun = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      (commandHandlers.get("svn.blame.hide") as () => void)();
+      await secondRun;
+
+      assert.equal(abortCount, 2);
+      assert.equal(progressFinished, 2);
+      assert.equal(
+        (controller as any).sessions.has(secondTarget.document.uri.fsPath),
+        false
+      );
+      assert.equal(errorMessages.length, 0);
+    });
+
+    test("does not show notification progress for non-interactive auto-blame", async () => {
+      let progressCalls = 0;
+      stub(window, "withProgress", async () => {
+        progressCalls++;
+      });
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "1", author: "alice" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = fullEditor("/blame/auto-no-progress.txt");
+      opened.fire(repository);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(progressCalls, 0);
+      assert.equal(
+        (controller as any).sessions.has(active.document.uri.fsPath),
+        true
+      );
+    });
+
+    test("opens the revision log document via svn.blame.openRevisionLog", async () => {
+      const openedUris: Uri[] = [];
+      stub(commands, "executeCommand", async (command: string, uri?: Uri) => {
+        if (command === "vscode.open" && uri) {
+          openedUris.push(uri);
+        }
+      });
+
+      const handler = commandHandlers.get("svn.blame.openRevisionLog") as (
+        root?: string,
+        rev?: string
+      ) => Promise<void>;
+      assert.ok(handler);
+
+      await handler("/tmp/wc", "-");
+      assert.strictEqual(openedUris.length, 0);
+
+      await handler("/tmp/wc", "2755");
+      assert.strictEqual(openedUris.length, 1);
+      assert.strictEqual(openedUris[0].scheme, "svn");
+      assert.match(openedUris[0].path, /svn\.log$/);
     });
 
     test("forwards cancellation token from hover provider to blame session", async () => {

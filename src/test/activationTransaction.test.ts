@@ -29,6 +29,14 @@ suite("Activation transaction", () => {
   let configurationListeners: number;
   let editorListeners: number;
   let liveManager: Manager;
+  let liveTempSvnFs: {
+    writeFile: (
+      uri: Uri,
+      content: Uint8Array,
+      options: { create: boolean; overwrite: boolean }
+    ) => void;
+    delete: (uri: Uri) => void;
+  };
   const sentinel = Uri.parse("tempsvnfs:/activation-isolation-sentinel.txt");
   const sentinelBytes = Buffer.from("live activation owns this provider");
 
@@ -58,9 +66,12 @@ suite("Activation transaction", () => {
     liveManager = (await commands.executeCommand(
       "svn.getSourceControlManager"
     ))!;
-    await workspace.fs.writeFile(sentinel, sentinelBytes);
     const liveConfiguration = require("../helpers/configuration").configuration;
-    const liveTempSvnFs = require("../temp_svn_fs").tempSvnFs;
+    liveTempSvnFs = require("../temp_svn_fs").tempSvnFs;
+    liveTempSvnFs.writeFile(sentinel, sentinelBytes, {
+      create: true,
+      overwrite: true
+    });
     const liveManagerClass =
       require("../source_control_manager").SourceControlManager;
     // Fault injection needs separate messages/configuration/temp filesystem
@@ -115,7 +126,7 @@ suite("Activation transaction", () => {
         sentinelBytes
       );
     } finally {
-      await workspace.fs.delete(sentinel);
+      liveTempSvnFs.delete(sentinel);
     }
   });
 
@@ -167,6 +178,18 @@ suite("Activation transaction", () => {
       views.set(name, view);
       return resource;
     });
+    stub(
+      window,
+      "createTreeView",
+      (name: string, options: { treeDataProvider: unknown }) => {
+        const resource = acquire(`view:${name}`);
+        views.set(name, options.treeDataProvider);
+        return {
+          dispose: () => resource.dispose(),
+          reveal: async () => undefined
+        };
+      }
+    );
     stub(window, "onDidChangeActiveTextEditor", () =>
       acquire(`editor:${++editorListeners}`)
     );

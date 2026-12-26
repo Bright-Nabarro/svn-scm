@@ -32,7 +32,7 @@ export class PathNormalizer {
     if (fpath.startsWith("/")) {
       return fpath.substr(1);
     } else if (/^[a-z][a-z0-9+.-]*:\/\//i.test(fpath)) {
-      const target = Uri.parse(fpath).path;
+      const target = pathOrRoot(Uri.parse(fpath));
       return path.relative(pathOrRoot(this.repoRoot), target);
     } else {
       throw new Error("unknown path");

@@ -6,9 +6,13 @@ import {
   Range,
   TextDocument,
   TextDocumentChangeEvent,
-  TextEditor
+  TextEditor,
+  workspace
 } from "vscode";
-import { addBlameAuthorColor, BlameAuthorColorMap } from "./blameAuthorColors";
+import {
+  BlameAuthorColorMap,
+  buildBlameAuthorColors
+} from "./blameAuthorColors";
 import { BlameDecorations, fileBlameHoverMarkdown } from "./blameDecorations";
 import {
   fileBlameViewportRanges,
@@ -19,6 +23,7 @@ import {
   shouldRefreshFileBlameViewport,
   shouldUseFileBlameViewport
 } from "./blameFormat";
+import { blameInline } from "./helpers/settingValues";
 import { shiftBlameLines } from "./blameModel";
 import { SvnBlameLine } from "./parser/blameParser";
 import { Repository } from "./repository";
@@ -27,13 +32,13 @@ import { ISvnLogEntry } from "./common/types";
 
 interface PendingBlameLog {
   controller: AbortController;
-  promise: Promise<string | undefined>;
+  promise: Promise<ISvnLogEntry | undefined>;
   waiters: Map<object, () => void>;
 }
 
 export class BlameSession implements Disposable {
-  private readonly logs = new Map<string, string>();
-  private readonly authorColors: Map<string, string>;
+  private readonly logs = new Map<string, ISvnLogEntry>();
+  private authorColors: Map<string, string>;
   private readonly decorations = new BlameDecorations();
   private fileBlameRendered = new WeakMap<
     TextEditor,
@@ -58,14 +63,14 @@ export class BlameSession implements Disposable {
     private lines: SvnBlameLine[],
     private fileBlameEnabled = false,
     private blameEnabled = false,
-    fileBlameColumnVisible = true
+    fileBlameColumnVisible = true,
+    authorPalette?: readonly string[]
   ) {
     this.fileBlameColumnVisible = fileBlameColumnVisible;
-    this.authorColors = new Map<string, string>();
     for (const line of lines) {
       this.revisions.add(line.revision);
-      addBlameAuthorColor(this.authorColors, line.author);
     }
+    this.authorColors = buildBlameAuthorColors(lines, authorPalette);
   }
 
   public get uniqueRevisionCount(): number {
@@ -86,6 +91,22 @@ export class BlameSession implements Disposable {
     }
 
     this.renderGutter(editor);
+  }
+
+  public updateAuthorPalette(authorPalette?: readonly string[]): void {
+    if (this.disposed) return;
+    this.authorColors = buildBlameAuthorColors(this.lines, authorPalette);
+    this.decorations.clearAuthorGutter();
+    this.fileBlameRendered = new WeakMap();
+  }
+
+  public refreshDecorations(editor: TextEditor): void {
+    if (this.disposed) return;
+    this.fileBlameRendered.delete(editor);
+    this.render(editor);
+    if (this.blameEnabled || this.fileBlameEnabled) {
+      void this.select(editor);
+    }
   }
 
   public renderFileBlame(editor: TextEditor): void {
@@ -275,7 +296,7 @@ export class BlameSession implements Disposable {
       token?.isCancellationRequested
     ) {
       return new Hover(
-        fileBlameHoverMarkdown(line, this.logs.get(line.revision)),
+        fileBlameHoverMarkdown(line, this.logs.get(line.revision)?.msg),
         range
       );
     }
@@ -312,7 +333,7 @@ export class BlameSession implements Disposable {
     }
 
     return new Hover(
-      fileBlameHoverMarkdown(line, this.logs.get(line.revision)),
+      fileBlameHoverMarkdown(line, this.logs.get(line.revision)?.msg),
       range
     );
   }
@@ -335,7 +356,18 @@ export class BlameSession implements Disposable {
     }
 
     this.decorations.clearActive();
-    if (!blame) return;
+    if (!blame || (!this.blameEnabled && !this.fileBlameEnabled)) return;
+
+    const inlineEnabled = blameInline(
+      workspace.getConfiguration("svn", editor.document.uri).get("blame.inline")
+    );
+    if (!inlineEnabled) {
+      if (this.selectionLog) {
+        this.selectionLog.controller.abort();
+        this.selectionLog = undefined;
+      }
+      return;
+    }
 
     const isCurrent = () =>
       !this.disposed &&
@@ -343,19 +375,26 @@ export class BlameSession implements Disposable {
       !editor.document.isClosed &&
       editor.selection.active.line + 1 === selectedLine;
 
-    const renderActive = () => {
+    const canFetchLog =
+      !this.logs.has(blame.revision) && isBlameLogRevision(blame.revision);
+
+    const renderActive = (loading: boolean) => {
       if (!isCurrent()) return;
       if (!this.blameEnabled && !this.fileBlameEnabled) return;
       this.decorations.renderActive(
         editor,
         blame,
-        this.logs.get(blame.revision)
+        this.logs.get(blame.revision),
+        {
+          loading,
+          workspaceRoot: this.repository.workspaceRoot
+        }
       );
     };
 
-    renderActive();
+    renderActive(canFetchLog);
 
-    if (this.logs.has(blame.revision) || !isBlameLogRevision(blame.revision)) {
+    if (!canFetchLog) {
       return;
     }
 
@@ -369,21 +408,21 @@ export class BlameSession implements Disposable {
     }
 
     try {
-      const message = await this.loadLog(
+      const entry = await this.loadLog(
         editor.document.uri.fsPath,
         blame.revision,
         selectionRequest.controller.signal
       );
-      if (
-        message === undefined ||
-        selectionRequest.controller.signal.aborted ||
-        !isCurrent()
-      ) {
+      if (selectionRequest.controller.signal.aborted || !isCurrent()) {
+        return;
+      }
+      if (!entry) {
+        renderActive(false);
         return;
       }
 
       this.renderGutter(editor);
-      renderActive();
+      renderActive(false);
     } finally {
       if (
         this.selectionLog === selectionRequest &&
@@ -398,7 +437,7 @@ export class BlameSession implements Disposable {
     file: string,
     revision: string,
     signal: AbortSignal
-  ): Promise<string | undefined> {
+  ): Promise<ISvnLogEntry | undefined> {
     if (this.disposed || signal.aborted) {
       return Promise.resolve(undefined);
     }
@@ -433,9 +472,12 @@ export class BlameSession implements Disposable {
           if (!entry || this.disposed || controller.signal.aborted) {
             return undefined;
           }
-          const message = normalizeBlameCommitMessage(entry.msg) ?? "";
-          this.logs.set(revision, message);
-          return message;
+          const normalizedEntry: ISvnLogEntry = {
+            ...entry,
+            msg: normalizeBlameCommitMessage(entry.msg) ?? ""
+          };
+          this.logs.set(revision, normalizedEntry);
+          return normalizedEntry;
         })
         .catch(error => {
           if (
@@ -458,13 +500,13 @@ export class BlameSession implements Disposable {
     const currentPending = pending;
     const waiter = {};
 
-    return new Promise<string | undefined>(resolve => {
+    return new Promise<ISvnLogEntry | undefined>(resolve => {
       let settled = false;
       const cleanup = () => {
         currentPending.waiters.delete(waiter);
         signal.removeEventListener("abort", onAbort);
       };
-      const finish = (value: string | undefined) => {
+      const finish = (value: ISvnLogEntry | undefined) => {
         if (settled) return;
         settled = true;
         cleanup();

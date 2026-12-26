@@ -9,6 +9,7 @@ import {
   IFileStatus,
   ISvnInfo,
   ISvnLogEntry,
+  ISvnLogOptions,
   Status,
   SvnDepth,
   ISvnPathChange,
@@ -21,12 +22,16 @@ import { sequentialize } from "./decorators";
 import * as encodeUtil from "./encoding";
 import { exists, writeFile, lstat, readdir } from "./fs";
 import { getBranchName } from "./helpers/branch";
-import { logLimit } from "./helpers/settingValues";
+import {
+  BlameIgnoreWhitespace,
+  blameWhitespaceArgs,
+  logLimit
+} from "./helpers/settingValues";
 import { configuration } from "./helpers/configuration";
 import { getTextConflictInputs, parseInfoXml } from "./parser/infoParser";
 import { parseSvnList } from "./parser/listParser";
 import { parseSvnPropertyValue } from "./parser/propertyParser";
-import { parseSvnLog } from "./parser/logParser";
+import { formatSvnLogEntries, parseSvnLog } from "./parser/logParser";
 import { parseStatusXml } from "./parser/statusParser";
 import { Svn, BufferResult, svnErrorCodes } from "./svn";
 import SvnError from "./svnError";
@@ -185,11 +190,12 @@ export class Repository {
 
   public async blame(
     file: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ignoreWhitespace: BlameIgnoreWhitespace = "all"
   ): Promise<SvnBlameLine[]> {
     const target = this.removeAbsolutePath(file);
     const result = await this.exec(
-      ["blame", "--xml", "-x", "-w --ignore-eol-style", target],
+      ["blame", "--xml", ...blameWhitespaceArgs(ignoreWhitespace), target],
       { logReason: "blame", signal }
     );
     return parseBlameXml(result.stdout);
@@ -820,15 +826,17 @@ export class Repository {
 
   public async plainLogBuffer(): Promise<Buffer> {
     const logLength = String(logLimit(configuration.get("log.length")));
-    const result = await this.execBuffer([
+    const result = await this.exec([
       "log",
+      "--xml",
       "-r",
       "HEAD:1",
       "--limit",
       logLength
     ]);
 
-    return result.stdout;
+    const entries = await parseSvnLog(result.stdout);
+    return Buffer.from(formatSvnLogEntries(entries), "utf8");
   }
 
   public async plainLogByRevision(revision: number) {
@@ -837,10 +845,17 @@ export class Repository {
     return result.stdout;
   }
 
-  public async plainLogByRevisionBuffer(revision: number) {
-    const result = await this.execBuffer(["log", "-r", revision.toString()]);
+  public async plainLogByRevisionBuffer(revision: number): Promise<Buffer> {
+    const result = await this.exec([
+      "log",
+      "--xml",
+      "-v",
+      "-r",
+      revision.toString()
+    ]);
 
-    return result.stdout;
+    const entries = await parseSvnLog(result.stdout);
+    return Buffer.from(formatSvnLogEntries(entries), "utf8");
   }
 
   public async plainLogByText(search: string, options: ICpOptions = {}) {
@@ -862,20 +877,23 @@ export class Repository {
     rfrom: string,
     rto: string,
     limit: number,
-    target?: string
+    target?: string,
+    options?: ISvnLogOptions
   ): Promise<ISvnLogEntry[]> {
-    const args = [
-      "log",
-      "-r",
-      `${rfrom}:${rto}`,
-      `--limit=${limit}`,
-      "--xml",
-      "-v"
-    ];
+    const args = ["log", "-r", `${rfrom}:${rto}`];
+    if (limit > 0) {
+      args.push(`--limit=${limit}`);
+    }
+    args.push("--xml");
+    if (options?.verbose !== false) {
+      args.push("-v");
+    }
     if (target !== undefined) {
       args.push(fixPegRevision(target));
     }
-    const result = await this.exec(args);
+    const result = await this.exec(args, {
+      signal: options?.signal
+    });
 
     return parseSvnLog(result.stdout);
   }

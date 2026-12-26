@@ -1,5 +1,5 @@
 import * as assert from "assert";
-import { Uri } from "vscode";
+import { Uri, workspace } from "vscode";
 import { tempSvnFs } from "../temp_svn_fs";
 import { join } from "path";
 
@@ -41,5 +41,9 @@ suite("Test temp svn fs", () => {
     );
 
     assert.equal(tempSvnFs.readFile(revisionUri), "test content");
+  });
+
+  test("tempsvnfs scheme is registered as read-only", () => {
+    assert.equal(workspace.fs.isWritableFileSystem("tempsvnfs"), false);
   });
 });

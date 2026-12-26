@@ -15,6 +15,8 @@ import {
 import * as path from "path";
 import * as crypto from "crypto";
 import { configuration } from "./helpers/configuration";
+import { SvnUriAction } from "./common/types";
+import { fromSvnUri } from "./uri";
 import * as iconv from "@vscode/iconv-lite-umd";
 
 export class File implements FileStat {
@@ -55,11 +57,18 @@ export class Directory implements FileStat {
 
 export type Entry = File | Directory;
 
+export interface ITempSvnRevisionMetadata {
+  readonly svnUri: Uri;
+  readonly revision: string;
+  readonly localUri?: Uri;
+}
+
 export class TempSvnFs implements FileSystemProvider, Disposable {
   private _emitter = new EventEmitter<FileChangeEvent[]>();
   private _bufferedEvents: FileChangeEvent[] = [];
   private _fireSoonHandler?: ReturnType<typeof setTimeout>;
   private _root = new Directory("");
+  private _metadata = new Map<string, ITempSvnRevisionMetadata>();
   private _disposables: Disposable[] = [];
 
   readonly onDidChangeFile: Event<FileChangeEvent[]> = this._emitter.event;
@@ -73,7 +82,8 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
       this._disposables,
       () =>
         workspace.registerFileSystemProvider("tempsvnfs", this, {
-          isCaseSensitive: true
+          isCaseSensitive: true,
+          isReadonly: true
         }),
       () =>
         workspace.onDidCloseTextDocument(event => {
@@ -164,12 +174,15 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
     const dirname = uri.with({ path: path.posix.dirname(uri.path) });
     const basename = path.posix.basename(uri.path);
     const parent = this._lookupAsDirectory(dirname, false);
-    if (!parent.entries.has(basename)) {
+    const removed = parent.entries.get(basename);
+    if (!removed) {
       throw FileSystemError.FileNotFound(uri);
     }
     parent.entries.delete(basename);
     parent.mtime = Date.now();
     parent.size -= 1;
+
+    this._deleteMetadata(uri, removed instanceof Directory);
 
     this._fireSoon(
       { type: FileChangeType.Changed, uri: dirname },
@@ -198,10 +211,15 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
     );
   }
 
+  getRevisionMetadata(uri: Uri): ITempSvnRevisionMetadata | undefined {
+    return this._metadata.get(uri.toString());
+  }
+
   async createTempSvnRevisionFile(
     svnUri: Uri,
     revision: string,
-    content: string
+    content: string,
+    localUri?: Uri
   ) {
     const fname = `r${revision}_${path.basename(svnUri.fsPath)}`;
     const hash = crypto.createHash("md5");
@@ -226,6 +244,12 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
       overwrite: true
     });
 
+    this._metadata.set(uri.toString(), {
+      svnUri,
+      revision,
+      localUri
+    });
+
     return uri;
   }
 
@@ -237,11 +261,27 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
       this.delete(Uri.parse(`tempsvnfs:/${name}`));
     }
 
+    this._metadata.clear();
+
     if (this._fireSoonHandler) {
       clearTimeout(this._fireSoonHandler);
       this._fireSoonHandler = undefined;
     }
     this._bufferedEvents.length = 0;
+  }
+
+  private _deleteMetadata(uri: Uri, isDirectory: boolean): void {
+    const key = uri.toString();
+    this._metadata.delete(key);
+    if (!isDirectory) {
+      return;
+    }
+    const prefix = key.endsWith("/") ? key : `${key}/`;
+    for (const entryKey of Array.from(this._metadata.keys())) {
+      if (entryKey.startsWith(prefix)) {
+        this._metadata.delete(entryKey);
+      }
+    }
   }
 
   private _lookup(uri: Uri, silent: false): Entry;
@@ -312,3 +352,21 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
 }
 
 export const tempSvnFs = new TempSvnFs();
+
+export function resolveHistoricalLocalUri(uri: Uri): Uri | undefined {
+  if (uri.scheme === "svn") {
+    try {
+      const params = fromSvnUri(uri);
+      if (params.action !== SvnUriAction.SHOW) {
+        return undefined;
+      }
+      return params.fsPath ? Uri.file(params.fsPath) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (uri.scheme === "tempsvnfs") {
+    return tempSvnFs.getRevisionMetadata(uri)?.localUri;
+  }
+  return undefined;
+}

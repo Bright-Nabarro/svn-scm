@@ -128,5 +128,19 @@ suite("SVN URLs parsing", () => {
       const p4 = nm4.parse("/trunk/file.c");
       assert.equal(p4.localFullPath!.fsPath, "x:\\work\\rootd\\file.c");
     });
+
+    test("file:// repository URLs ignore Windows drive-letter casing", function () {
+      const nm = new PathNormalizer({
+        repository: { root: "file:///C:/svn/repo" },
+        url: "file:///C:/svn/repo/trunk",
+        wcInfo: { wcrootAbspath: "D:\\work\\checkout" }
+      } as ISvnInfo);
+      const parsed = nm.parse("file:///c:/svn/repo/trunk/src/app.ts");
+      assert.equal(parsed.relativeFromBranch, "src/app.ts");
+      assert.equal(
+        parsed.localFullPath!.fsPath,
+        "d:\\work\\checkout\\src\\app.ts"
+      );
+    });
   }
 });

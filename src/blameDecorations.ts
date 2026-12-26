@@ -11,21 +11,37 @@ import {
 } from "vscode";
 import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
+  activeBlameText,
   buildFileBlameEntriesForRanges,
+  fileBlameAuthorMax,
   fileBlameViewportRanges,
   FileBlameViewportRange,
-  FILE_BLAME_COLUMN_WIDTH,
   mergeFileBlameRanges,
   normalizeBlameCommitMessage,
   revisionLabel,
   sliceFileBlameLines
 } from "./blameFormat";
+import {
+  blameAuthorBackgroundOpacity,
+  blameAuthorSeparator,
+  blameColumnWidth,
+  blameCompactConsecutiveLines,
+  blameInline,
+  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY
+} from "./helpers/settingValues";
+import { ISvnLogEntry } from "./common/types";
 import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
+const BLAME_HOVER_COMMANDS = [
+  "svn.blame.copyRevision",
+  "svn.blame.openRevisionLog"
+] as const;
 export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
-export const FILE_BLAME_AUTHOR_BAR_OPACITY = 0.6;
-export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY = 0.2;
+export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY =
+  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY;
+export const FILE_BLAME_AUTHOR_BAR_OPACITY =
+  FILE_BLAME_AUTHOR_BACKGROUND_OPACITY;
 
 function colorChannels(color: string): [number, number, number] | undefined {
   const match = /^#([0-9a-f]{6})$/i.exec(color);
@@ -44,14 +60,14 @@ function colorWithAlpha(color: string, opacity: number): string | undefined {
   return `rgba(${channels.join(", ")}, ${opacity})`;
 }
 
-function gutterIconForColor(color: string): Uri | undefined {
+function gutterIconForColor(color: string, opacity: number): Uri | undefined {
   const channels = colorChannels(color);
   if (!channels) {
     return undefined;
   }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><rect fill="rgb(${channels.join(
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1" viewBox="0 0 ${FILE_BLAME_AUTHOR_BAR_WIDTH_PX} 1" preserveAspectRatio="none"><rect fill="rgb(${channels.join(
     ","
-  )})" fill-opacity="${FILE_BLAME_AUTHOR_BAR_OPACITY}" x="8" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="18"/></svg>`;
+  )})" fill-opacity="${opacity}" x="0" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1"/></svg>`;
   return Uri.parse(`data:image/svg+xml,${encodeURIComponent(svg)}`);
 }
 
@@ -108,19 +124,88 @@ export function fileBlameHoverMarkdown(
   return md;
 }
 
+export interface ActiveBlameHoverContext {
+  log?: ISvnLogEntry;
+  loading?: boolean;
+  workspaceRoot?: string;
+}
+
+function appendMultilineText(md: MarkdownString, value: string): void {
+  const lines = value.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    if (index > 0) {
+      md.appendMarkdown("  \n");
+    }
+    md.appendText(lines[index]);
+  }
+}
+
+export function activeBlameHoverMarkdown(
+  line: SvnBlameLine,
+  context: ActiveBlameHoverContext = {}
+): MarkdownString {
+  const md = new MarkdownString("", true);
+  const author = context.log?.author || line.author || "unknown";
+  const date = formatDate(context.log?.date || line.date);
+  const revLabel = revisionLabel(line.revision);
+
+  md.appendMarkdown("$(account) **");
+  md.appendText(author);
+  md.appendMarkdown("**");
+  if (date) {
+    md.appendMarkdown(" · ");
+    md.appendText(date);
+  }
+  md.appendMarkdown(` · \`${revLabel}\``);
+
+  const isCommitted = /^\d+$/.test(line.revision);
+  if (context.log) {
+    const message = context.log.msg?.trim();
+    md.appendMarkdown("\n\n---\n\n");
+    if (message) {
+      appendMultilineText(md, message);
+    } else {
+      md.appendMarkdown("*(no commit message)*");
+    }
+  } else if (context.loading && isCommitted) {
+    md.appendMarkdown("\n\n---\n\n$(loading~spin) *Loading commit details…*");
+  }
+
+  if (isCommitted) {
+    const copyArgs = encodeURIComponent(JSON.stringify([line.revision]));
+    const actions = [
+      `[$(copy) Copy ${revLabel}](command:svn.blame.copyRevision?${copyArgs})`
+    ];
+    if (context.workspaceRoot) {
+      const openArgs = encodeURIComponent(
+        JSON.stringify([context.workspaceRoot, line.revision])
+      );
+      actions.push(
+        `[$(output) Open Full Log](command:svn.blame.openRevisionLog?${openArgs})`
+      );
+    }
+    md.appendMarkdown(`\n\n---\n\n${actions.join("  ·  ")}`);
+    md.isTrusted = { enabledCommands: BLAME_HOVER_COMMANDS };
+  }
+
+  return md;
+}
+
 export class BlameDecorations implements Disposable {
   private readonly gutter = new Map<string, TextEditorDecorationType>();
   private activeGutterRevisions = new WeakMap<TextEditor, Set<string>>();
   private readonly authorGutter = new Map<string, TextEditorDecorationType>();
   private activeAuthorGutterColors = new WeakMap<TextEditor, Set<string>>();
+  private authorGutterOpacity?: number;
   private active?: TextEditorDecorationType;
   private fileBlameLeader?: TextEditorDecorationType;
   private fileBlameCompact?: TextEditorDecorationType;
+  private fileBlameColumnWidth?: number;
 
   public renderGutter(
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
-    logs: ReadonlyMap<string, string>
+    logs: ReadonlyMap<string, ISvnLogEntry | string>
   ): void {
     const showGutter = workspace
       .getConfiguration("svn", editor.document.uri)
@@ -160,10 +245,14 @@ export class BlameDecorations implements Disposable {
       }
       editor.setDecorations(
         decoration,
-        revisionLines.map(line => ({
-          range: new Range(line.line - 1, 0, line.line - 1, 0),
-          hoverMessage: blameHoverMarkdown(line, logs.get(revision))
-        }))
+        revisionLines.map(line => {
+          const cached = logs.get(revision);
+          const msg = typeof cached === "string" ? cached : cached?.msg;
+          return {
+            range: new Range(line.line - 1, 0, line.line - 1, 0),
+            hoverMessage: blameHoverMarkdown(line, msg)
+          };
+        })
       );
     }
 
@@ -217,6 +306,17 @@ export class BlameDecorations implements Disposable {
       );
       return;
     }
+    const config = workspace.getConfiguration("svn", editor.document.uri);
+    const columnWidth = blameColumnWidth(config.get("blame.columnWidth"));
+    const authorSeparator = blameAuthorSeparator(
+      config.get("blame.authorSeparator")
+    );
+    const compactConsecutiveLines = blameCompactConsecutiveLines(
+      config.get("blame.compactConsecutiveLines")
+    );
+    const backgroundOpacity = blameAuthorBackgroundOpacity(
+      config.get("blame.authorBackgroundOpacity")
+    );
     const targetRanges =
       resolvedViewport ??
       (editor.document.lineCount > 0
@@ -225,10 +325,15 @@ export class BlameDecorations implements Disposable {
     const entries = buildFileBlameEntriesForRanges(
       lines,
       targetRanges,
-      authorColors
+      authorColors,
+      {
+        authorSeparator,
+        authorMax: fileBlameAuthorMax(columnWidth),
+        compactConsecutiveLines
+      }
     );
 
-    this.ensureFileBlameTypes();
+    this.ensureFileBlameTypes(columnWidth);
 
     const leaderOptions = new Map<
       string,
@@ -251,12 +356,11 @@ export class BlameDecorations implements Disposable {
 
     for (const entry of entries) {
       const range = new Range(entry.line - 1, 0, entry.line - 1, 0);
-      const backgroundColor = entry.authorColor
-        ? (colorWithAlpha(
-            entry.authorColor,
-            FILE_BLAME_AUTHOR_BACKGROUND_OPACITY
-          ) ?? "transparent")
-        : "transparent";
+      const backgroundColor =
+        entry.authorColor && backgroundOpacity > 0
+          ? (colorWithAlpha(entry.authorColor, backgroundOpacity) ??
+            "transparent")
+          : "transparent";
       if (!entry.leader) {
         let renderOptions = followerOptions.get(backgroundColor);
         if (!renderOptions) {
@@ -291,6 +395,19 @@ export class BlameDecorations implements Disposable {
   ): void {
     if (editor.document.isClosed) return;
 
+    const opacity = blameAuthorBackgroundOpacity(
+      workspace
+        .getConfiguration("svn", editor.document.uri)
+        .get("blame.authorBackgroundOpacity")
+    );
+    if (this.authorGutterOpacity !== opacity) {
+      this.clearAuthorGutter();
+      this.authorGutterOpacity = opacity;
+    }
+    if (opacity <= 0) {
+      return;
+    }
+
     const byColor = new Map<string, number[]>();
     if (authorColors?.size) {
       const collect = (slice: readonly SvnBlameLine[]) => {
@@ -315,20 +432,20 @@ export class BlameDecorations implements Disposable {
       }
     }
 
-    for (const [color, lines] of byColor) {
+    for (const [color, colorLines] of byColor) {
       let decoration = this.authorGutter.get(color);
       if (!decoration) {
-        const icon = gutterIconForColor(color);
+        const icon = gutterIconForColor(color, opacity);
         if (!icon) continue;
         decoration = window.createTextEditorDecorationType({
           gutterIconPath: icon,
-          gutterIconSize: "contain"
+          gutterIconSize: `${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}px 100%`
         });
         this.authorGutter.set(color, decoration);
       }
       editor.setDecorations(
         decoration,
-        lines.map(line => new Range(line - 1, 0, line - 1, 0))
+        colorLines.map(line => new Range(line - 1, 0, line - 1, 0))
       );
     }
 
@@ -343,13 +460,14 @@ export class BlameDecorations implements Disposable {
     this.activeAuthorGutterColors.set(editor, new Set(byColor.keys()));
   }
 
-  private ensureFileBlameTypes(): void {
-    if (this.fileBlameLeader) {
+  private ensureFileBlameTypes(columnWidth: number): void {
+    if (this.fileBlameLeader && this.fileBlameColumnWidth === columnWidth) {
       return;
     }
 
+    this.clearFileBlameColumn();
     const before = {
-      width: FILE_BLAME_COLUMN_WIDTH,
+      width: `${columnWidth}ch`,
       margin: "0 1em 0 0",
       color: new ThemeColor("editorCodeLens.foreground")
     };
@@ -357,8 +475,9 @@ export class BlameDecorations implements Disposable {
       before: { ...before }
     });
     this.fileBlameCompact = window.createTextEditorDecorationType({
-      before: { ...before, contentText: " " }
+      before: { ...before, contentText: "\u00a0" }
     });
+    this.fileBlameColumnWidth = columnWidth;
   }
 
   public clearFileBlameColumn(): void {
@@ -366,6 +485,7 @@ export class BlameDecorations implements Disposable {
     this.fileBlameCompact?.dispose();
     this.fileBlameLeader = undefined;
     this.fileBlameCompact = undefined;
+    this.fileBlameColumnWidth = undefined;
   }
 
   public clearFileBlame(): void {
@@ -376,31 +496,56 @@ export class BlameDecorations implements Disposable {
     for (const decoration of this.authorGutter.values()) decoration.dispose();
     this.authorGutter.clear();
     this.activeAuthorGutterColors = new WeakMap();
+    this.authorGutterOpacity = undefined;
   }
 
   public renderActive(
     editor: TextEditor,
     line: SvnBlameLine,
-    log?: string
+    log?: ISvnLogEntry | string,
+    context?: { loading?: boolean; workspaceRoot?: string }
   ): void {
     this.clearActive();
 
     const zeroBased = line.line - 1;
     if (zeroBased < 0 || zeroBased >= editor.document.lineCount) return;
 
+    const config = workspace.getConfiguration("svn", editor.document.uri);
+    const showInline = blameInline(config.get("blame.inline"));
+    if (!showInline) {
+      return;
+    }
+
+    const authorSeparator = blameAuthorSeparator(
+      config.get("blame.authorSeparator")
+    );
     this.active = window.createTextEditorDecorationType({
       after: {
-        contentText: `  r${line.revision}${line.author ? ` · ${line.author}` : ""}`,
+        contentText: `  ${activeBlameText(line, authorSeparator)}`,
         color: new ThemeColor("editorCodeLens.foreground"),
         margin: "0 0 0 2em"
       }
     });
 
+    const logEntry: ISvnLogEntry | undefined =
+      typeof log === "string"
+        ? {
+            revision: line.revision,
+            author: line.author ?? "",
+            date: line.date ?? "",
+            msg: log,
+            paths: []
+          }
+        : log;
     const end = editor.document.lineAt(zeroBased).range.end;
     editor.setDecorations(this.active, [
       {
         range: new Range(end, end),
-        hoverMessage: blameHoverMarkdown(line, log)
+        hoverMessage: activeBlameHoverMarkdown(line, {
+          log: logEntry,
+          loading: context?.loading,
+          workspaceRoot: context?.workspaceRoot
+        })
       }
     ]);
   }

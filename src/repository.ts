@@ -1,4 +1,7 @@
-import { remoteIntervalSeconds } from "./helpers/settingValues";
+import {
+  BlameIgnoreWhitespace,
+  remoteIntervalSeconds
+} from "./helpers/settingValues";
 import * as path from "path";
 import { clearInterval, setInterval } from "timers";
 import {
@@ -32,7 +35,8 @@ import {
   ISvnPathChange,
   IStoredAuth,
   ISvnListItem,
-  ISvnLogEntry
+  ISvnLogEntry,
+  ISvnLogOptions
 } from "./common/types";
 import {
   cancelDebounces,
@@ -232,10 +236,14 @@ export class Repository implements IRemoteRepository {
     return Uri.parse(this.repository.info.url);
   }
 
-  public blame(file: string, signal?: AbortSignal): Promise<SvnBlameLine[]> {
+  public blame(
+    file: string,
+    signal?: AbortSignal,
+    ignoreWhitespace: BlameIgnoreWhitespace = "all"
+  ): Promise<SvnBlameLine[]> {
     return this.run(
       Operation.Log,
-      () => this.repository.blame(file, signal),
+      () => this.repository.blame(file, signal, ignoreWhitespace),
       false,
       signal
     );
@@ -1501,9 +1509,15 @@ export class Repository implements IRemoteRepository {
     );
   }
 
-  public async log(rfrom: string, rto: string, limit: number, target?: string) {
+  public async log(
+    rfrom: string,
+    rto: string,
+    limit: number,
+    target?: string,
+    options?: ISvnLogOptions
+  ) {
     return this.run(Operation.Log, () =>
-      this.repository.log(rfrom, rto, limit, target)
+      this.repository.log(rfrom, rto, limit, target, options)
     );
   }
 

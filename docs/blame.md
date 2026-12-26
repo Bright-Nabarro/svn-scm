@@ -6,23 +6,33 @@ SVN for VSCode can annotate a saved, versioned file with the revision that last 
 
 - **SVN: Show Blame** runs blame for the active saved versioned file. Save pending editor changes first so filesystem blame data cannot be applied to a different in-memory buffer.
 - **SVN: Hide Blame** removes blame decorations for the active file.
-- **SVN: Toggle File Blame** adds or removes file blame mode, including the left-side file blame column and author gutter.
+- **SVN: Toggle File Blame** adds or removes file blame mode, including the left-side file blame column and author gutter. While `svn blame` is running interactively, a cancellable notification progress bar is shown and repeated `Toggle File Blame` clicks are ignored until loading finishes or is cancelled (via the progress bar or **SVN: Hide Blame**).
 - **SVN: Toggle File Blame Column** hides or restores only the left-side file blame column. It is also available from the line-number/gutter context menu and keeps the author gutter and selected-line annotation.
 
-When blame is active, the editor gutter groups lines by revision. The active line also shows its revision and author inline. Hovering a decorated line or the active inline annotation shows revision, author, date, and the commit message. Commit messages are loaded lazily via `svn log -r <rev>` instead of fetching log messages for every revision up front.
+When blame is active, the editor gutter groups lines by revision. When `svn.blame.inline` is enabled, the active line shows its author, date and revision inline, and hovering the inline annotation expands a commit details panel loaded lazily via `svn log --xml -r <rev>` (author, date, revision, full commit message, Copy Revision, and Open Full Log actions). Hovering the left-side file blame column or a gutter decoration keeps its concise author, date, revision, and commit message tooltip, loaded lazily via `svn log -r <rev>`.
 
 ## File blame
 
-The file blame column shows the author and revision for each line. Author names
-are truncated and padded to a fixed width so revisions start in the same column.
+The file blame column shows the author and revision for each line. By default,
+email-style authors display the local part before `@` in compact labels (controlled
+by `svn.blame.authorSeparator`), while hovers retain the full SVN author name.
+Author names are truncated and padded to a fixed width so revisions start in the
+same column.
 Each attributed row has a low-opacity background matching its author color.
+Author colors are assigned once from the complete blame line sequence using an
+author adjacency graph: each author keeps a single color throughout the file,
+adjacent lines by different authors receive different colors whenever palette
+colors are available, and when all palette colors conflict with adjacent
+authors the color with the fewest adjacent conflicts is chosen.
 It reuses the existing blame result,
-so enabling it does not issue another SVN command. Consecutive lines from the
-same revision are compacted into one label. A file is rendered in full unless it
-exceeds 10,000 lines or 2,000 unique revisions; those files render the visible
-ranges plus at least 500 lines of outer padding above the first visible range
-and below the last visible range, skipping hidden folded lines between disjoint
-visible ranges. Edits refresh the column after
+so enabling it does not issue another SVN command. By default every attributed
+line shows its author and revision label (consecutive lines from the same
+revision can optionally be compacted via `svn.blame.compactConsecutiveLines`).
+A file is rendered in full unless it exceeds 10,000 lines or 2,000 unique
+revisions; those files render the visible ranges plus at least 500 lines of
+outer padding above the first visible range and below the last visible range,
+skipping hidden folded lines between disjoint visible ranges. Edits refresh the
+column after
 a short pause. Edited or newly inserted lines keep a blank placeholder so the
 code column stays aligned. File blame mode and the column's hidden or visible
 state are preserved when auto-blame reloads the file after saving. The column is
@@ -35,6 +45,13 @@ to revision, author, and date if loading fails or is cancelled).
 
 - `svn.blame.auto` automatically enables blame for a versioned file when it becomes active or its repository reopens. Startup auto-blame waits until repository discovery and initial status have completed, then validates file membership. It is disabled by default because `svn blame` may require repository access and can be expensive on large histories.
 - `svn.blame.gutter` controls gutter indicators while blame is active.
+- `svn.blame.authorSeparator` sets the separator used to shorten SVN author names in compact blame labels (defaults to `"@"` to keep only the username before `@`; set to `""` to keep the full author name, or specify a custom separator).
+- `svn.blame.columnWidth` sets the fixed character width of the left-side file blame column (`12`–`80`, default `26`) and adjusts author name truncation automatically.
+- `svn.blame.compactConsecutiveLines` compacts consecutive lines from the same revision in the file blame column when enabled (defaults to `false`, showing labels on every attributed line).
+- `svn.blame.authorBackgroundOpacity` sets the opacity (`0`–`1`, default `0.2`) for both the author color background behind file blame rows and the 2px author gutter bar; set to `0` to hide both.
+- `svn.blame.authorPalette` overrides the built-in 10-color author palette with a custom list of 6-digit hex colors (`#RRGGBB`); leave empty (`[]`) to use the built-in palette.
+- `svn.blame.inline` controls whether the active line displays inline author, date, and revision blame text (default `true`).
+- `svn.blame.ignoreWhitespace` controls the `-x` whitespace option passed to `svn blame`: `"all"` (`-w --ignore-eol-style`, default), `"eol"` (`--ignore-eol-style`), or `"none"`.
 
 ## Architecture and performance
 
