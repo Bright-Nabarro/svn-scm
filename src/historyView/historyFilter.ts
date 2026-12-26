@@ -24,7 +24,20 @@ export interface IAllHistoryRange {
   readonly label: string;
 }
 
-export type IHistoryRange = IDateRange | IRevisionRange | IAllHistoryRange;
+export interface IRecentDefaultRange {
+  readonly kind: "recent";
+  readonly label: string;
+  readonly startMs: number;
+  readonly endMs: number;
+  readonly svnFrom: string;
+  readonly svnTo: string;
+  readonly minCount: number;
+}
+
+export type IHistoryRange =
+  IDateRange | IRevisionRange | IAllHistoryRange | IRecentDefaultRange;
+
+export const DEFAULT_RECENT_MIN_COMMITS = 500;
 
 export interface IHistoryFilter {
   readonly keyword?: string;
@@ -158,6 +171,22 @@ export function createAllHistoryRange(): IAllHistoryRange {
   return {
     kind: "all",
     label: "All History"
+  };
+}
+
+export function createDefaultSearchRange(
+  now: Date = new Date(),
+  minCount: number = DEFAULT_RECENT_MIN_COMMITS
+): IRecentDefaultRange {
+  const dayRange = createPresetDateRange("last1d", now);
+  return {
+    kind: "recent",
+    label: `Last 1 Day (min ${minCount})`,
+    startMs: dayRange.startMs,
+    endMs: dayRange.endMs,
+    svnFrom: dayRange.svnFrom,
+    svnTo: dayRange.svnTo,
+    minCount
   };
 }
 
@@ -361,7 +390,7 @@ export function matchesRange(
   entry: ISvnLogEntry,
   range?: IHistoryRange
 ): boolean {
-  if (!range || range.kind === "all") {
+  if (!range || range.kind === "all" || range.kind === "recent") {
     return true;
   }
   if (range.kind === "revision") {

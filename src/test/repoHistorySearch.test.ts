@@ -122,11 +122,9 @@ suite("SVN History Search and Range Tests", () => {
       await provider.applyKeywordFilter("auth");
       assert.equal(logCalls, 1);
       assert.match(treeView.message ?? "", /Keyword: "auth"/);
-      assert.match(treeView.message ?? "", /Range: Last 1 Day/);
+      assert.match(treeView.message ?? "", /Range: Last 1 Day \(min 500\)/);
 
-      const roots = await provider.getChildren(undefined);
-      assert.equal(roots.length, 1);
-      const items = await provider.getChildren(roots[0]);
+      const items = await provider.getChildren(undefined);
       const commits = items
         .filter(item => item.kind === LogTreeItemKind.Commit)
         .map(item => item.data as ISvnLogEntry);
@@ -146,7 +144,7 @@ suite("SVN History Search and Range Tests", () => {
       const callsBeforeSecondFilter = logCalls;
       await provider.applyKeywordFilter("billing");
       assert.equal(logCalls, callsBeforeSecondFilter);
-      const billingItems = await provider.getChildren(roots[0]);
+      const billingItems = await provider.getChildren(undefined);
       const billingCommits = billingItems
         .filter(item => item.kind === LogTreeItemKind.Commit)
         .map(item => item.data as ISvnLogEntry);
@@ -167,11 +165,8 @@ suite("SVN History Search and Range Tests", () => {
     const { provider, treeView, dispose } = createProvider();
 
     try {
-      const roots = await provider.getChildren(undefined);
-      assert.equal(roots.length, 1);
-
-      // Load normal browse cache first to verify reset restores it.
-      const browseItems = await provider.getChildren(roots[0]);
+      // Load normal browse cache first to verify reset restores it (single repo is flattened).
+      const browseItems = await provider.getChildren(undefined);
       const browseCount = browseItems.filter(
         item => item.kind === LogTreeItemKind.Commit
       ).length;
@@ -181,7 +176,7 @@ suite("SVN History Search and Range Tests", () => {
       const revRange = parseRevisionRangeInput("2..3")!;
       const loaded = await provider.applyRangeFilter(revRange);
       assert.equal(loaded, true);
-      const revCommits = (await provider.getChildren(roots[0]))
+      const revCommits = (await provider.getChildren(undefined))
         .filter(item => item.kind === LogTreeItemKind.Commit)
         .map(item => Number((item.data as ISvnLogEntry).revision));
       assert.deepStrictEqual(revCommits, [3, 2]);
@@ -189,7 +184,7 @@ suite("SVN History Search and Range Tests", () => {
       // Revision upper bound exceeding HEAD falls back to HEAD gracefully.
       const highRange = parseRevisionRangeInput("3..99999")!;
       await provider.applyRangeFilter(highRange);
-      const highCommits = (await provider.getChildren(roots[0]))
+      const highCommits = (await provider.getChildren(undefined))
         .filter(item => item.kind === LogTreeItemKind.Commit)
         .map(item => Number((item.data as ISvnLogEntry).revision));
       assert.ok(highCommits.every(r => r >= 3));
@@ -198,7 +193,7 @@ suite("SVN History Search and Range Tests", () => {
       // Past date range before repo creation returns empty without error.
       const emptyDateRange = parseDateRangeInput("2010-01-01..2010-01-02")!;
       await provider.applyRangeFilter(emptyDateRange);
-      const emptyItems = await provider.getChildren(roots[0]);
+      const emptyItems = await provider.getChildren(undefined);
       assert.equal(
         emptyItems.filter(item => item.kind === LogTreeItemKind.Commit).length,
         0
@@ -206,7 +201,7 @@ suite("SVN History Search and Range Tests", () => {
 
       // Load All History loads everything down to r1.
       await provider.applyRangeFilter(createAllHistoryRange());
-      const allCommits = (await provider.getChildren(roots[0])).filter(
+      const allCommits = (await provider.getChildren(undefined)).filter(
         item => item.kind === LogTreeItemKind.Commit
       );
       assert.ok(allCommits.length >= 3);
@@ -215,7 +210,7 @@ suite("SVN History Search and Range Tests", () => {
       // Reset restores browse mode cleanly.
       provider.resetFilterAndRange();
       assert.equal(treeView.message, undefined);
-      const restored = (await provider.getChildren(roots[0])).filter(
+      const restored = (await provider.getChildren(undefined)).filter(
         item => item.kind === LogTreeItemKind.Commit
       );
       assert.equal(restored.length, browseCount);

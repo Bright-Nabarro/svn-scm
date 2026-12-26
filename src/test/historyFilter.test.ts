@@ -2,6 +2,7 @@ import * as assert from "assert";
 import { ISvnLogEntry } from "../common/types";
 import {
   createAllHistoryRange,
+  createDefaultSearchRange,
   createPresetDateRange,
   formatHistoryFilterDescription,
   formatHistoryFilterMessage,
@@ -94,13 +95,19 @@ suite("History Filter Engine", () => {
     assert.equal(parseDateRangeInput("invalid"), undefined);
   });
 
-  test("creates Last 1 Day preset as exact 24-hour closed interval", () => {
+  test("creates Last 1 Day preset and default recent search range", () => {
     const now = new Date(2026, 11, 27, 0, 36, 0, 0);
     const range = createPresetDateRange("last1d", now);
     assert.equal(range.label, "Last 1 Day");
     assert.equal(range.endMs - range.startMs, 24 * 60 * 60 * 1000);
     assert.match(range.svnFrom, /^\{2026-12-27T00:36:01[+-]\d{4}\}$/);
     assert.match(range.svnTo, /^\{2026-12-26T00:36:00[+-]\d{4}\}$/);
+
+    const recent = createDefaultSearchRange(now);
+    assert.equal(recent.kind, "recent");
+    assert.equal(recent.minCount, 500);
+    assert.equal(recent.label, "Last 1 Day (min 500)");
+    assert.equal(recent.endMs - recent.startMs, 24 * 60 * 60 * 1000);
   });
 
   test("matches unified keywords across message, author, and revision with multi-token AND", () => {

@@ -98,7 +98,54 @@ export async function fetchRangeEntries(
 
   let rawEntries: ISvnLogEntry[];
   try {
-    if (range.kind === "date") {
+    if (range.kind === "recent") {
+      const latest = await cached.repo.log(
+        cached.persisted.commitFrom || "HEAD",
+        "1",
+        range.minCount,
+        target,
+        logOptions
+      );
+      if (latest.length < range.minCount) {
+        rawEntries = latest;
+      } else {
+        const oldest = latest[latest.length - 1];
+        const oldestMs = Date.parse(oldest.date);
+        const oldestRev = Number.parseInt(oldest.revision, 10);
+        if (
+          !Number.isNaN(oldestMs) &&
+          oldestMs > range.startMs &&
+          !Number.isNaN(oldestRev) &&
+          oldestRev > 1
+        ) {
+          let extra: ISvnLogEntry[] = [];
+          try {
+            extra = await cached.repo.log(
+              String(oldestRev - 1),
+              range.svnTo,
+              0,
+              target,
+              logOptions
+            );
+          } catch (extraError) {
+            if (!isEmptyRangeSvnError(extraError)) {
+              throw extraError;
+            }
+          }
+          const seen = new Set(latest.map(e => e.revision));
+          const extraInDay = extra.filter(entry => {
+            if (seen.has(entry.revision)) {
+              return false;
+            }
+            const ts = Date.parse(entry.date);
+            return !Number.isNaN(ts) && ts >= range.startMs;
+          });
+          rawEntries = [...latest, ...extraInDay];
+        } else {
+          rawEntries = latest;
+        }
+      }
+    } else if (range.kind === "date") {
       rawEntries = await cached.repo.log(
         range.svnFrom,
         range.svnTo,

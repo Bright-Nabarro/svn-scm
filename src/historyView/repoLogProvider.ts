@@ -51,7 +51,7 @@ import {
 } from "./common";
 import {
   createAllHistoryRange,
-  createPresetDateRange,
+  createDefaultSearchRange,
   formatHistoryFilterDescription,
   formatHistoryFilterMessage,
   IHistoryFilter,
@@ -104,12 +104,25 @@ export class RepoLogProvider
   private activeRangeLoad?: AbortController;
   private disposed = false;
 
-  private getCached(maybeItem?: ILogTreeItem): ICachedLog {
-    const item = unwrap(maybeItem);
-    if (item.data instanceof SvnPath) {
-      return unwrap(this.logCache.get(item.data.toString()));
+  private isSingleAutoRepository(): boolean {
+    if (this.logCache.size !== 1) {
+      return false;
     }
-    return this.getCached(item.parent);
+    const only = this.logCache.values().next().value;
+    return Boolean(only && !only.persisted.userAdded);
+  }
+
+  private getCached(maybeItem?: ILogTreeItem): ICachedLog {
+    if (maybeItem === undefined) {
+      if (this.logCache.size === 1) {
+        return unwrap(this.logCache.values().next().value);
+      }
+      throw new Error("Cannot unwrap");
+    }
+    if (maybeItem.data instanceof SvnPath) {
+      return unwrap(this.logCache.get(maybeItem.data.toString()));
+    }
+    return this.getCached(maybeItem.parent);
   }
 
   constructor(private sourceControlManager: SourceControlManager) {
@@ -249,7 +262,11 @@ export class RepoLogProvider
   }
 
   private async revealSingleRepository(): Promise<void> {
-    if (!this.treeView || this.logCache.size !== 1) {
+    if (
+      !this.treeView ||
+      this.logCache.size !== 1 ||
+      this.isSingleAutoRepository()
+    ) {
       return;
     }
     const [onlyKey] = this.logCache.keys();
@@ -371,7 +388,7 @@ export class RepoLogProvider
     }
 
     if (!this.filter?.range) {
-      const defaultRange = createPresetDateRange("last1d");
+      const defaultRange = createDefaultSearchRange();
       await this.applyRangeFilter(defaultRange, {
         keyword: trimmed,
         autoApplied: true
@@ -676,6 +693,15 @@ export class RepoLogProvider
   }
 
   public async refresh(element?: ILogTreeItem, fetchMoreClick?: boolean) {
+    if (element === undefined && fetchMoreClick) {
+      if (this.isSingleAutoRepository()) {
+        const cached = this.getCached(undefined);
+        await fetchMore(cached);
+      }
+      this.updateViewState();
+      this._onDidChangeTreeData.fire(undefined);
+      return;
+    }
     if (element === undefined) {
       for (const [k, v] of this.logCache) {
         // Remove auto-added repositories
@@ -835,10 +861,108 @@ export class RepoLogProvider
     return ti;
   }
 
+  private async getRepoChildren(
+    cached: ICachedLog,
+    parent?: ILogTreeItem
+  ): Promise<ILogTreeItem[]> {
+    const limit = getLimit();
+    if (this.filter?.range) {
+      if (!cached.rangeCache) {
+        const entries = await fetchRangeEntries(cached, this.filter.range, {
+          verbose: false
+        });
+        cached.rangeCache = { range: this.filter.range, entries };
+        this.updateViewState();
+      }
+      const matched = cached.rangeCache.entries.filter(entry =>
+        matchesHistoryFilter(entry, this.filter)
+      );
+      const result = transform(matched, LogTreeItemKind.Commit, parent);
+      insertBaseMarker(cached, matched, result);
+      if (matched.length === 0) {
+        const emptyItem = new TreeItem(
+          `No matching commits in ${this.filter.range.label}`
+        );
+        emptyItem.iconPath = new ThemeIcon("info");
+        result.push({
+          kind: LogTreeItemKind.TItem,
+          data: emptyItem,
+          parent
+        });
+      }
+      const changeRangeItem = new TreeItem(
+        `Change / Expand Range (${this.filter.range.label})...`
+      );
+      changeRangeItem.tooltip =
+        "Choose a wider date/revision range or load all history";
+      changeRangeItem.command = {
+        command: "svn.repolog.selectRange",
+        title: "Select history range"
+      };
+      changeRangeItem.iconPath = new ThemeIcon("calendar");
+      result.push({
+        kind: LogTreeItemKind.TItem,
+        data: changeRangeItem,
+        parent
+      });
+      return result;
+    }
+
+    const logentries = cached.entries;
+    if (logentries.length === 0) {
+      await fetchMore(cached);
+    }
+    const result = transform(logentries, LogTreeItemKind.Commit, parent);
+    insertBaseMarker(cached, logentries, result);
+    if (!cached.isComplete) {
+      const ti = new TreeItem(`Load another ${limit} revisions`);
+      ti.tooltip = "Paging size may be adjusted using log.length setting";
+      ti.command = {
+        command: "svn.repolog.refresh",
+        arguments: [parent, true],
+        title: "refresh element"
+      };
+      ti.iconPath = new ThemeIcon("unfold");
+      result.push({ kind: LogTreeItemKind.TItem, data: ti, parent });
+
+      const rangeItem = new TreeItem("Load by Date / Revision Range...");
+      rangeItem.tooltip =
+        "Load commits within a closed date or revision interval";
+      rangeItem.command = {
+        command: "svn.repolog.selectRange",
+        title: "Select history range"
+      };
+      rangeItem.iconPath = new ThemeIcon("calendar");
+      result.push({
+        kind: LogTreeItemKind.TItem,
+        data: rangeItem,
+        parent
+      });
+
+      const loadAllItem = new TreeItem("Load All History");
+      loadAllItem.tooltip =
+        "Load all commits down to r1 (can be cancelled at any time)";
+      loadAllItem.command = {
+        command: "svn.repolog.loadAll",
+        title: "Load all history"
+      };
+      loadAllItem.iconPath = new ThemeIcon("cloud-download");
+      result.push({
+        kind: LogTreeItemKind.TItem,
+        data: loadAllItem,
+        parent
+      });
+    }
+    return result;
+  }
+
   public async getChildren(
     element: ILogTreeItem | undefined
   ): Promise<ILogTreeItem[]> {
     if (element === undefined) {
+      if (this.isSingleAutoRepository()) {
+        return this.getRepoChildren(this.getCached(undefined), undefined);
+      }
       return transform(
         Array.from(this.logCache.entries())
           .sort(([_lk, lv], [_rk, rv]): number => {
@@ -851,96 +975,7 @@ export class RepoLogProvider
         LogTreeItemKind.Repo
       );
     } else if (element.kind === LogTreeItemKind.Repo) {
-      const limit = getLimit();
-      const cached = this.getCached(element);
-      if (this.filter?.range) {
-        if (!cached.rangeCache) {
-          const entries = await fetchRangeEntries(cached, this.filter.range, {
-            verbose: false
-          });
-          cached.rangeCache = { range: this.filter.range, entries };
-          this.updateViewState();
-        }
-        const matched = cached.rangeCache.entries.filter(entry =>
-          matchesHistoryFilter(entry, this.filter)
-        );
-        const result = transform(matched, LogTreeItemKind.Commit, element);
-        insertBaseMarker(cached, matched, result);
-        if (matched.length === 0) {
-          const emptyItem = new TreeItem(
-            `No matching commits in ${this.filter.range.label}`
-          );
-          emptyItem.iconPath = new ThemeIcon("info");
-          result.push({
-            kind: LogTreeItemKind.TItem,
-            data: emptyItem,
-            parent: element
-          });
-        }
-        const changeRangeItem = new TreeItem(
-          `Change / Expand Range (${this.filter.range.label})...`
-        );
-        changeRangeItem.tooltip =
-          "Choose a wider date/revision range or load all history";
-        changeRangeItem.command = {
-          command: "svn.repolog.selectRange",
-          title: "Select history range"
-        };
-        changeRangeItem.iconPath = new ThemeIcon("calendar");
-        result.push({
-          kind: LogTreeItemKind.TItem,
-          data: changeRangeItem,
-          parent: element
-        });
-        return result;
-      }
-
-      const logentries = cached.entries;
-      if (logentries.length === 0) {
-        await fetchMore(cached);
-      }
-      const result = transform(logentries, LogTreeItemKind.Commit, element);
-      insertBaseMarker(cached, logentries, result);
-      if (!cached.isComplete) {
-        const ti = new TreeItem(`Load another ${limit} revisions`);
-        ti.tooltip = "Paging size may be adjusted using log.length setting";
-        ti.command = {
-          command: "svn.repolog.refresh",
-          arguments: [element, true],
-          title: "refresh element"
-        };
-        ti.iconPath = new ThemeIcon("unfold");
-        result.push({ kind: LogTreeItemKind.TItem, data: ti, parent: element });
-
-        const rangeItem = new TreeItem("Load by Date / Revision Range...");
-        rangeItem.tooltip =
-          "Load commits within a closed date or revision interval";
-        rangeItem.command = {
-          command: "svn.repolog.selectRange",
-          title: "Select history range"
-        };
-        rangeItem.iconPath = new ThemeIcon("calendar");
-        result.push({
-          kind: LogTreeItemKind.TItem,
-          data: rangeItem,
-          parent: element
-        });
-
-        const loadAllItem = new TreeItem("Load All History");
-        loadAllItem.tooltip =
-          "Load all commits down to r1 (can be cancelled at any time)";
-        loadAllItem.command = {
-          command: "svn.repolog.loadAll",
-          title: "Load all history"
-        };
-        loadAllItem.iconPath = new ThemeIcon("cloud-download");
-        result.push({
-          kind: LogTreeItemKind.TItem,
-          data: loadAllItem,
-          parent: element
-        });
-      }
-      return result;
+      return this.getRepoChildren(this.getCached(element), element);
     } else if (element.kind === LogTreeItemKind.Commit) {
       const commit = element.data as ISvnLogEntry;
       const cached = this.getCached(element);

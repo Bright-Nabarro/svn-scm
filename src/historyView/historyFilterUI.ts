@@ -26,7 +26,7 @@ export async function promptHistoryKeyword(options: {
 }): Promise<string | undefined> {
   const prompt = options.rangeLabel
     ? `${options.rangeLabel} (${options.loadedCount ?? 0} commits)`
-    : "Defaults to Last 1 Day";
+    : "Defaults to Last 1 Day (min 500 commits)";
 
   const value = await window.showInputBox({
     title: "Search SVN History",
