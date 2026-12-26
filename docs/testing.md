@@ -61,13 +61,12 @@ cached under a permanent key.
 ## CI matrix
 
 CI tests the minimum supported VS Code version, 1.86.0, and the current stable
-version on Linux and Windows. macOS runs against stable; VS Code 1.86 is omitted
-there because its Electron runtime crashes on current GitHub macOS runners
-before extension tests start. The modernization investigation observed
-`SIGSEGV` on ARM and `SIGTRAP` on the then-available Intel image; changing
-architecture alone did not restore that coverage. Stable runs on the current
-ARM runner. This is a test-environment limitation, not a higher declared macOS
-VS Code minimum. Revisit it when changing runners or the support floor.
+version on Linux and Windows. The `macos-latest` (`stable`) entry is currently
+commented out in `.github/workflows/main.yml` to keep CI turnaround fast (and
+VS Code 1.86 was previously omitted on macOS because its Electron runtime
+crashed on GitHub macOS runners before extension tests started). Re-enable the
+macOS entry in `.github/workflows/main.yml` whenever macOS runner validation is
+needed.
 
 The build job also packages a VSIX, which detects packaging errors and verifies
 that only intended runtime files are shipped.
