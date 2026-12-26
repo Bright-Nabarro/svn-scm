@@ -720,10 +720,12 @@ suite("Blame interaction", () => {
       log: logEntry,
       workspaceRoot: "/tmp/wc"
     });
-    assert.match(expandedMd.value, /wang\.fang@fintech\.cn/);
+    assert.ok(expandedMd.value.includes(mdText("wang.fang@fintech.cn")));
     assert.match(expandedMd.value, /`r2755`/);
-    assert.match(expandedMd.value, /feat\\\(auth\\\):.*harden.*token.*check/);
-    assert.match(expandedMd.value, /Reviewed-by:.*alice/);
+    assert.ok(
+      expandedMd.value.includes(mdText("feat(auth): harden token check"))
+    );
+    assert.ok(expandedMd.value.includes(mdText("Reviewed-by: alice")));
     assert.doesNotMatch(expandedMd.value, /Changed Files/);
     assert.match(expandedMd.value, /command:svn\.blame\.copyRevision/);
     assert.match(expandedMd.value, /command:svn\.blame\.openRevisionLog/);
