@@ -419,7 +419,7 @@ suite("Blame interaction", () => {
         assert.match(icon, /<rect /);
         assert.doesNotMatch(icon, /<circle /);
         assert.match(icon, /preserveAspectRatio="none"/);
-        assert.match(icon, /fill-opacity="0\.6"/);
+        assert.match(icon, /fill-opacity="0\.2"/);
         assert.match(
           icon,
           new RegExp(`width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}"`)
@@ -740,6 +740,7 @@ suite("Blame interaction", () => {
       options: {
         before?: { width?: string };
         after?: { contentText?: string };
+        gutterIconPath?: Uri;
       };
       disposed: boolean;
     }> = [];
@@ -756,6 +757,7 @@ suite("Blame interaction", () => {
         options: options as {
           before?: { width?: string };
           after?: { contentText?: string };
+          gutterIconPath?: Uri;
         },
         disposed: false
       };
@@ -822,10 +824,24 @@ suite("Blame interaction", () => {
       assert.strictEqual(rangeItems[1].backgroundColor, "transparent");
 
       // Changing columnWidth disposes old column decoration types and creates new width.
+      // Changing authorBackgroundOpacity updates both row background and author gutter opacity.
+      assert.ok(created.every(item => !item.options.gutterIconPath));
       settings["blame.columnWidth"] = 20;
+      settings["blame.authorBackgroundOpacity"] = 0.55;
       decorations.renderFileBlame(target.editor, lines, true, colors);
       assert.ok(columnTypes.every(item => item.disposed));
       assert.ok(created.some(item => item.options.before?.width === "20ch"));
+      const gutterCreated = created.filter(item => item.options.gutterIconPath);
+      assert.equal(gutterCreated.length, 1);
+      assert.match(
+        decodeURIComponent(gutterCreated[0].options.gutterIconPath!.toString()),
+        /fill-opacity="0\.55"/
+      );
+
+      // Setting opacity back to 0 disposes existing author gutter decorations.
+      settings["blame.authorBackgroundOpacity"] = 0;
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      assert.equal(gutterCreated[0].disposed, true);
 
       // inline=false suppresses active-line decoration.
       decorations.renderActive(target.editor, lines[0]);

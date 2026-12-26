@@ -74,9 +74,8 @@ retain the explicit SVN resolution commands.
 
 ### Inspect history and incoming changes
 
-The former **Repositories** pane is no longer shown in the Subversion activity
-area. Repository history is now available as **SVN History** directly in the
-standard Source Control view. **File History** and **Branch Changes** remain in
+Repository history is available as **SVN History** directly in the standard
+Source Control view. **File History** and **Branch Changes** are available in
 the Subversion activity area and related context-menu workflows. Text-log search
 streams results into a document and can be cancelled from its progress
 notification or by closing that document.
@@ -87,13 +86,18 @@ the repository tree.
 
 ### View blame
 
-Open a saved, versioned file and run **SVN: Show Blame** for the revision gutter
-and inline current-line annotation. Run **SVN: Toggle File Blame** to add the
-left-side author/revision column and author-colored gutter bars.
+Open a saved, versioned file and click **SVN: Toggle File Blame** in the editor
+title bar (or run **SVN: Show Blame**) to view per-line author/revision labels,
+adjacency-colored author gutter bars, and the active-line inline annotation
+(`author · date · revision`).
 
 Use **SVN: Toggle File Blame Column**, or right-click the line-number/gutter
-area, to hide or restore only the column while keeping the author gutter and
-selected-line annotation. See [SVN blame](docs/blame.md) for details.
+area, to hide or restore only the left column while keeping the author gutter
+and active-line annotation. Author shortening, column width, line compaction,
+color palette/opacity, inline display, and whitespace handling are configurable
+under `svn.blame.*`. See [SVN blame](docs/blame.md) for details.
+
+![SVN File Blame](images/docs/blame.png)
 
 ### Work with large working copies
 
@@ -159,7 +163,7 @@ validation, and settings that require a refresh or reload.
 | `svn.blame.authorSeparator` | Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name) | `"@"` |
 | `svn.blame.columnWidth` | Fixed width (in characters) of the left-side file blame column; author truncation adjusts automatically to keep revisions aligned | `26` |
 | `svn.blame.compactConsecutiveLines` | Compact consecutive lines from the same revision in the file blame column so only the first line of each block displays the label | `false` |
-| `svn.blame.authorBackgroundOpacity` | Opacity (0 to 1) of the author color background in the file blame column; set to 0 to hide row backgrounds while keeping the author gutter bar | `0.2` |
+| `svn.blame.authorBackgroundOpacity` | Opacity (0 to 1) of the author color background and author gutter bar in file blame mode; set to 0 to hide both | `0.2` |
 | `svn.blame.authorPalette` | Custom list of 6-digit hex colors (for example #4D8BFF) for blame author colors; leave empty to use the built-in palette | `[]` |
 | `svn.blame.inline` | Show inline blame annotation (author, date, revision) at the end of the active line while SVN blame is active | `true` |
 | `svn.blame.ignoreWhitespace` | Whitespace handling passed to svn blame Allowed values: `"all"`, `"eol"`, `"none"`. | `"all"` |

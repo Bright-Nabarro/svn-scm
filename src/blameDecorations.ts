@@ -30,9 +30,10 @@ import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
 export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
-export const FILE_BLAME_AUTHOR_BAR_OPACITY = 0.6;
 export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY =
   DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY;
+export const FILE_BLAME_AUTHOR_BAR_OPACITY =
+  FILE_BLAME_AUTHOR_BACKGROUND_OPACITY;
 
 function colorChannels(color: string): [number, number, number] | undefined {
   const match = /^#([0-9a-f]{6})$/i.exec(color);
@@ -51,14 +52,14 @@ function colorWithAlpha(color: string, opacity: number): string | undefined {
   return `rgba(${channels.join(", ")}, ${opacity})`;
 }
 
-function gutterIconForColor(color: string): Uri | undefined {
+function gutterIconForColor(color: string, opacity: number): Uri | undefined {
   const channels = colorChannels(color);
   if (!channels) {
     return undefined;
   }
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1" viewBox="0 0 ${FILE_BLAME_AUTHOR_BAR_WIDTH_PX} 1" preserveAspectRatio="none"><rect fill="rgb(${channels.join(
     ","
-  )})" fill-opacity="${FILE_BLAME_AUTHOR_BAR_OPACITY}" x="0" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1"/></svg>`;
+  )})" fill-opacity="${opacity}" x="0" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1"/></svg>`;
   return Uri.parse(`data:image/svg+xml,${encodeURIComponent(svg)}`);
 }
 
@@ -111,6 +112,7 @@ export class BlameDecorations implements Disposable {
   private activeGutterRevisions = new WeakMap<TextEditor, Set<string>>();
   private readonly authorGutter = new Map<string, TextEditorDecorationType>();
   private activeAuthorGutterColors = new WeakMap<TextEditor, Set<string>>();
+  private authorGutterOpacity?: number;
   private active?: TextEditorDecorationType;
   private fileBlameLeader?: TextEditorDecorationType;
   private fileBlameCompact?: TextEditorDecorationType;
@@ -285,6 +287,19 @@ export class BlameDecorations implements Disposable {
   ): void {
     if (editor.document.isClosed) return;
 
+    const opacity = blameAuthorBackgroundOpacity(
+      workspace
+        .getConfiguration("svn", editor.document.uri)
+        .get("blame.authorBackgroundOpacity")
+    );
+    if (this.authorGutterOpacity !== opacity) {
+      this.clearAuthorGutter();
+      this.authorGutterOpacity = opacity;
+    }
+    if (opacity <= 0) {
+      return;
+    }
+
     const byColor = new Map<string, number[]>();
     for (const line of lines) {
       const zeroBased = line.line - 1;
@@ -296,10 +311,10 @@ export class BlameDecorations implements Disposable {
       byColor.set(color, colorLines);
     }
 
-    for (const [color, lines] of byColor) {
+    for (const [color, colorLines] of byColor) {
       let decoration = this.authorGutter.get(color);
       if (!decoration) {
-        const icon = gutterIconForColor(color);
+        const icon = gutterIconForColor(color, opacity);
         if (!icon) continue;
         decoration = window.createTextEditorDecorationType({
           gutterIconPath: icon,
@@ -309,7 +324,7 @@ export class BlameDecorations implements Disposable {
       }
       editor.setDecorations(
         decoration,
-        lines.map(line => new Range(line - 1, 0, line - 1, 0))
+        colorLines.map(line => new Range(line - 1, 0, line - 1, 0))
       );
     }
 
@@ -360,6 +375,7 @@ export class BlameDecorations implements Disposable {
     for (const decoration of this.authorGutter.values()) decoration.dispose();
     this.authorGutter.clear();
     this.activeAuthorGutterColors = new WeakMap();
+    this.authorGutterOpacity = undefined;
   }
 
   public renderActive(

@@ -43,7 +43,7 @@ selected revision.
 - `svn.blame.authorSeparator` sets the separator used to shorten SVN author names in compact blame labels (defaults to `"@"` to keep only the username before `@`; set to `""` to keep the full author name, or specify a custom separator).
 - `svn.blame.columnWidth` sets the fixed character width of the left-side file blame column (`12`–`80`, default `26`) and adjusts author name truncation automatically.
 - `svn.blame.compactConsecutiveLines` compacts consecutive lines from the same revision in the file blame column when enabled (defaults to `false`, showing labels on every attributed line).
-- `svn.blame.authorBackgroundOpacity` sets the opacity (`0`–`1`, default `0.2`) of the author color background behind file blame rows; set to `0` to keep only the 2px author gutter bar.
+- `svn.blame.authorBackgroundOpacity` sets the opacity (`0`–`1`, default `0.2`) for both the author color background behind file blame rows and the 2px author gutter bar; set to `0` to hide both.
 - `svn.blame.authorPalette` overrides the built-in 10-color author palette with a custom list of 6-digit hex colors (`#RRGGBB`); leave empty (`[]`) to use the built-in palette.
 - `svn.blame.inline` controls whether the active line displays inline author, date, and revision blame text (default `true`).
 - `svn.blame.ignoreWhitespace` controls the `-x` whitespace option passed to `svn blame`: `"all"` (`-w --ignore-eol-style`, default), `"eol"` (`--ignore-eol-style`), or `"none"`.
