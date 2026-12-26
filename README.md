@@ -156,6 +156,7 @@ validation, and settings that require a refresh or reload.
 | `svn.update.ignoreExternals` | Set to ignore externals definitions on update (add --ignore-externals) | `true` |
 | `svn.blame.auto` | Automatically show SVN blame when opening a versioned file | `false` |
 | `svn.blame.gutter` | Show revision indicators in the editor gutter while SVN blame is active | `true` |
+| `svn.blame.authorSeparator` | Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name) | `"@"` |
 <!--end-settings-->
 
 ## Limitations

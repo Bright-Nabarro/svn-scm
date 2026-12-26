@@ -81,6 +81,15 @@ export class BlameSession implements Disposable {
     this.renderGutter(editor);
   }
 
+  public refreshDecorations(editor: TextEditor): void {
+    if (this.disposed) return;
+    this.fileBlameRendered.delete(editor);
+    this.render(editor);
+    if (this.blameEnabled || this.fileBlameEnabled) {
+      void this.select(editor);
+    }
+  }
+
   public renderFileBlame(editor: TextEditor): void {
     if (this.disposed || !this.fileBlameEnabled || editor.document.isClosed) {
       return;

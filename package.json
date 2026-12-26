@@ -1432,6 +1432,12 @@
                     "description": "Show revision indicators in the editor gutter while SVN blame is active",
                     "default": true,
                     "scope": "resource"
+                },
+                "svn.blame.authorSeparator": {
+                    "type": "string",
+                    "description": "Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name)",
+                    "default": "@",
+                    "scope": "resource"
                 }
             }
         },

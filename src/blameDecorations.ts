@@ -18,6 +18,7 @@ import {
   FILE_BLAME_COLUMN_WIDTH,
   revisionLabel
 } from "./blameFormat";
+import { blameAuthorSeparator } from "./helpers/settingValues";
 import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
@@ -196,11 +197,17 @@ export class BlameDecorations implements Disposable {
       this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
       return;
     }
+    const authorSeparator = blameAuthorSeparator(
+      workspace
+        .getConfiguration("svn", editor.document.uri)
+        .get("blame.authorSeparator")
+    );
     const entries = buildFileBlameRangeEntries(
       lines,
       viewport ? viewport.from : 0,
       viewport ? viewport.to : editor.document.lineCount - 1,
-      authorColors
+      authorColors,
+      authorSeparator
     );
 
     this.ensureFileBlameTypes();
@@ -344,9 +351,14 @@ export class BlameDecorations implements Disposable {
     const zeroBased = line.line - 1;
     if (zeroBased < 0 || zeroBased >= editor.document.lineCount) return;
 
+    const authorSeparator = blameAuthorSeparator(
+      workspace
+        .getConfiguration("svn", editor.document.uri)
+        .get("blame.authorSeparator")
+    );
     this.active = window.createTextEditorDecorationType({
       after: {
-        contentText: `  ${activeBlameText(line)}`,
+        contentText: `  ${activeBlameText(line, authorSeparator)}`,
         color: new ThemeColor("editorCodeLens.foreground"),
         margin: "0 0 0 2em"
       }

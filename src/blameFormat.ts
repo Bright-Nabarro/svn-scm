@@ -1,4 +1,5 @@
 import { BlameAuthorColorMap } from "./blameAuthorColors";
+import { DEFAULT_BLAME_AUTHOR_SEPARATOR } from "./helpers/settingValues";
 import { SvnBlameLine } from "./parser/blameParser";
 
 /** Width of the left-side file blame column, in editor character units. */
@@ -56,28 +57,44 @@ export function formatBlameDate(value?: string): string {
   return `${year}/${month}/${day}`;
 }
 
-export function formatBlameAuthor(author?: string): string {
+export function formatBlameAuthor(
+  author?: string,
+  separator: string = DEFAULT_BLAME_AUTHOR_SEPARATOR
+): string {
   const trimmed = author?.trim();
-  if (!trimmed) {
-    return "";
+  if (!trimmed || !separator) {
+    return trimmed ?? "";
   }
 
-  const atIndex = trimmed.indexOf("@");
-  if (
-    atIndex > 0 &&
-    atIndex < trimmed.length - 1 &&
-    !/\s/.test(trimmed) &&
-    trimmed.indexOf("@", atIndex + 1) === -1
-  ) {
-    return trimmed.slice(0, atIndex);
+  const sepIndex = trimmed.indexOf(separator);
+  if (separator === "@") {
+    if (
+      sepIndex > 0 &&
+      sepIndex < trimmed.length - 1 &&
+      !/\s/.test(trimmed) &&
+      trimmed.indexOf("@", sepIndex + 1) === -1
+    ) {
+      return trimmed.slice(0, sepIndex);
+    }
+    return trimmed;
+  }
+
+  if (sepIndex > 0) {
+    const prefix = trimmed.slice(0, sepIndex).trim();
+    if (prefix) {
+      return prefix;
+    }
   }
 
   return trimmed;
 }
 
-export function activeBlameText(line: SvnBlameLine): string {
+export function activeBlameText(
+  line: SvnBlameLine,
+  authorSeparator: string = DEFAULT_BLAME_AUTHOR_SEPARATOR
+): string {
   const parts: string[] = [];
-  const author = formatBlameAuthor(line.author);
+  const author = formatBlameAuthor(line.author, authorSeparator);
   if (author) {
     parts.push(author);
   }
@@ -95,8 +112,11 @@ function truncate(value: string, max: number): string {
     : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
-export function fileBlameText(line: SvnBlameLine): string {
-  const formattedAuthor = formatBlameAuthor(line.author);
+export function fileBlameText(
+  line: SvnBlameLine,
+  authorSeparator: string = DEFAULT_BLAME_AUTHOR_SEPARATOR
+): string {
+  const formattedAuthor = formatBlameAuthor(line.author, authorSeparator);
   const author = (
     formattedAuthor
       ? truncate(formattedAuthor, FILE_BLAME_AUTHOR_MAX)
@@ -116,7 +136,8 @@ export function buildFileBlameRangeEntries(
   lines: readonly SvnBlameLine[],
   from: number,
   to: number,
-  authorColors?: BlameAuthorColorMap
+  authorColors?: BlameAuthorColorMap,
+  authorSeparator: string = DEFAULT_BLAME_AUTHOR_SEPARATOR
 ): FileBlameEntry[] {
   if (to < from) {
     return [];
@@ -143,7 +164,7 @@ export function buildFileBlameRangeEntries(
 
     const entry: FileBlameEntry = {
       line: zeroBased + 1,
-      text: fileBlameText(blame),
+      text: fileBlameText(blame, authorSeparator),
       leader: true
     };
     const authorColor = blame.author

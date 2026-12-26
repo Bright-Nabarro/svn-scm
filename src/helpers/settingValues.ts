@@ -22,6 +22,12 @@ export function logLimit(value: unknown): number {
   return boundedInteger(value, 50, 1, 1000);
 }
 
+export const DEFAULT_BLAME_AUTHOR_SEPARATOR = "@";
+
+export function blameAuthorSeparator(value: unknown): string {
+  return typeof value === "string" ? value : DEFAULT_BLAME_AUTHOR_SEPARATOR;
+}
+
 export function matchLayout(
   folder: string,
   layout: unknown,

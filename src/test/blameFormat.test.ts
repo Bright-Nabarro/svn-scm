@@ -80,6 +80,58 @@ suite("file blame formatting", () => {
     assert.strictEqual(formatBlameAuthor("   "), "");
   });
 
+  test("supports disabling or customizing the author separator", () => {
+    assert.strictEqual(
+      formatBlameAuthor("zhang.wei@acme-corp.com", ""),
+      "zhang.wei@acme-corp.com"
+    );
+    assert.strictEqual(
+      formatBlameAuthor("zhang.wei@acme-corp.com", "."),
+      "zhang"
+    );
+    assert.strictEqual(formatBlameAuthor("alice-ext", "-"), "alice");
+    assert.strictEqual(formatBlameAuthor("Alice Chen", " "), "Alice");
+    assert.strictEqual(formatBlameAuthor(".hidden", "."), ".hidden");
+
+    assert.strictEqual(
+      activeBlameText(
+        {
+          line: 1,
+          revision: "42",
+          author: "zhang.wei@acme-corp.com",
+          date: "2025-01-02T03:04:05Z"
+        },
+        ""
+      ),
+      "zhang.wei@acme-corp.com · 2025/01/02 · r42"
+    );
+
+    const fullColumn = fileBlameText(
+      {
+        line: 1,
+        revision: "42",
+        author: "zhang.wei@acme-corp.com"
+      },
+      ""
+    );
+    assert.strictEqual(
+      fullColumn.slice(0, FILE_BLAME_AUTHOR_MAX),
+      "zhang.wei@acme…"
+    );
+
+    const customEntries = buildFileBlameRangeEntries(
+      [{ line: 1, revision: "42", author: "zhang.wei@acme-corp.com" }],
+      0,
+      0,
+      undefined,
+      "."
+    );
+    assert.strictEqual(
+      customEntries[0].text,
+      `${"zhang".padEnd(FILE_BLAME_AUTHOR_MAX, "\u00a0")} r42`
+    );
+  });
+
   test("formats email-style authors without the domain in active and file blame labels", () => {
     assert.strictEqual(
       activeBlameText({

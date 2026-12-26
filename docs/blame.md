@@ -13,10 +13,11 @@ When blame is active, the editor gutter groups lines by revision. The active lin
 
 ## File blame
 
-The file blame column shows the author and revision for each line. Email-style
-authors display the local part before `@` in compact labels while hovers retain
-the full SVN author name. Author names
-are truncated and padded to a fixed width so revisions start in the same column.
+The file blame column shows the author and revision for each line. By default,
+email-style authors display the local part before `@` in compact labels (controlled
+by `svn.blame.authorSeparator`), while hovers retain the full SVN author name.
+Author names are truncated and padded to a fixed width so revisions start in the
+same column.
 Each attributed row has a low-opacity background matching its author color.
 Author colors are assigned once from the complete blame line sequence using an
 author adjacency graph: each author keeps a single color throughout the file,
@@ -39,6 +40,7 @@ selected revision.
 
 - `svn.blame.auto` automatically enables blame for a versioned file when it becomes active or its repository reopens. Startup auto-blame waits until repository discovery and initial status have completed, then validates file membership. It is disabled by default because `svn blame` may require repository access and can be expensive on large histories.
 - `svn.blame.gutter` controls gutter indicators while blame is active.
+- `svn.blame.authorSeparator` sets the separator used to shorten SVN author names in compact blame labels (defaults to `"@"` to keep only the username before `@`; set to `""` to keep the full author name, or specify a custom separator).
 
 ## Architecture and performance
 

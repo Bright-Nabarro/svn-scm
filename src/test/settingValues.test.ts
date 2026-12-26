@@ -1,6 +1,8 @@
 import * as assert from "assert";
 import {
+  blameAuthorSeparator,
   boundedInteger,
+  DEFAULT_BLAME_AUTHOR_SEPARATOR,
   logLimit,
   matchLayout,
   remoteIntervalSeconds
@@ -44,5 +46,16 @@ suite("Setting runtime validation", () => {
       matchLayout("https://host/tags/a/b", "tags/([^/]+)/([^/]+)", 2),
       { name: "b", path: "tags/a/b" }
     );
+  });
+  test("blame author separator falls back safely for non-string values", () => {
+    for (const value of [null, undefined, 0, false, {}, []]) {
+      assert.strictEqual(
+        blameAuthorSeparator(value),
+        DEFAULT_BLAME_AUTHOR_SEPARATOR
+      );
+    }
+    assert.strictEqual(blameAuthorSeparator(""), "");
+    assert.strictEqual(blameAuthorSeparator("@"), "@");
+    assert.strictEqual(blameAuthorSeparator("."), ".");
   });
 });

@@ -677,6 +677,64 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("honors svn.blame.authorSeparator when rendering active and file blame labels", () => {
+    const definitions: Array<{ after?: { contentText?: string } }> = [];
+    const originalCreate = window.createTextEditorDecorationType;
+    const originalGetConfig = workspace.getConfiguration;
+    let configuredSeparator = "";
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(options as { after?: { contentText?: string } });
+      return { dispose() {} };
+    };
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string) =>
+        key === "blame.authorSeparator" ? configuredSeparator : undefined
+    });
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/author-sep.txt", [0], 1);
+    const line: SvnBlameLine = {
+      line: 1,
+      revision: "42",
+      author: "zhang.wei@acme-corp.com",
+      date: "2025-01-02T03:04:05Z"
+    };
+    try {
+      decorations.renderActive(target.editor, line);
+      assert.strictEqual(
+        definitions[0].after?.contentText,
+        "  zhang.wei@acme-corp.com · 2025/01/02 · r42"
+      );
+
+      configuredSeparator = ".";
+      decorations.renderActive(target.editor, line);
+      assert.strictEqual(
+        definitions[1].after?.contentText,
+        "  zhang · 2025/01/02 · r42"
+      );
+
+      decorations.renderFileBlame(target.editor, [line], true);
+      const leaderCall = target.calls.find(call =>
+        call.ranges.some(
+          item =>
+            typeof (
+              item as { renderOptions?: { before?: { contentText?: string } } }
+            ).renderOptions?.before?.contentText === "string"
+        )
+      );
+      assert.ok(leaderCall);
+      const label = (
+        leaderCall.ranges[0] as {
+          renderOptions?: { before?: { contentText?: string } };
+        }
+      ).renderOptions?.before?.contentText;
+      assert.ok(label?.startsWith("zhang\u00a0"));
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = originalCreate;
+      (workspace as any).getConfiguration = originalGetConfig;
+    }
+  });
+
   test("tracks gutter revisions per editor", () => {
     const first = recordingEditor("/blame/shared.txt", [0]);
     const second = recordingEditor("/blame/shared.txt", [0]);
@@ -1671,6 +1729,25 @@ suite("Blame interaction", () => {
         { fileBlame: 6, gutter: 1, select: 1 },
         { fileBlame: 6, gutter: 1, select: 1 }
       ]);
+    });
+
+    test("refreshes visible blame sessions when svn.blame.authorSeparator changes", () => {
+      const target = fullEditor("/blame/config-sep.txt");
+      let refreshed = 0;
+      visibleEditors.push(target);
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        refreshDecorations(editorArg: TextEditor) {
+          if (editorArg === target) refreshed++;
+        },
+        dispose() {}
+      });
+
+      listeners.get("onDidChangeConfiguration")!({
+        affectsConfiguration: (section: string) =>
+          section === "svn.blame.authorSeparator"
+      });
+
+      assert.strictEqual(refreshed, 1);
     });
   });
 });

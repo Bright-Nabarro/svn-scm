@@ -95,6 +95,11 @@ export class BlameController implements Disposable {
             this.sessionFor(editor)?.render(editor);
           }
         }
+        if (event.affectsConfiguration("svn.blame.authorSeparator")) {
+          for (const editor of window.visibleTextEditors) {
+            this.sessionFor(editor)?.refreshDecorations(editor);
+          }
+        }
         if (event.affectsConfiguration("svn.blame.auto")) {
           void this.onActiveEditor(window.activeTextEditor);
         }
