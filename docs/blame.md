@@ -13,7 +13,9 @@ When blame is active, the editor gutter groups lines by revision. The active lin
 
 ## File blame
 
-The file blame column shows the author and revision for each line. Author names
+The file blame column shows the author and revision for each line. Email-style
+authors display the local part before `@` in compact labels while hovers retain
+the full SVN author name. Author names
 are truncated and padded to a fixed width so revisions start in the same column.
 Each attributed row has a low-opacity background matching its author color.
 Author colors are assigned once from the complete blame line sequence using an

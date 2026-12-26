@@ -56,10 +56,30 @@ export function formatBlameDate(value?: string): string {
   return `${year}/${month}/${day}`;
 }
 
+export function formatBlameAuthor(author?: string): string {
+  const trimmed = author?.trim();
+  if (!trimmed) {
+    return "";
+  }
+
+  const atIndex = trimmed.indexOf("@");
+  if (
+    atIndex > 0 &&
+    atIndex < trimmed.length - 1 &&
+    !/\s/.test(trimmed) &&
+    trimmed.indexOf("@", atIndex + 1) === -1
+  ) {
+    return trimmed.slice(0, atIndex);
+  }
+
+  return trimmed;
+}
+
 export function activeBlameText(line: SvnBlameLine): string {
   const parts: string[] = [];
-  if (line.author) {
-    parts.push(line.author);
+  const author = formatBlameAuthor(line.author);
+  if (author) {
+    parts.push(author);
   }
   const date = formatBlameDate(line.date);
   if (date) {
@@ -76,8 +96,11 @@ function truncate(value: string, max: number): string {
 }
 
 export function fileBlameText(line: SvnBlameLine): string {
+  const formattedAuthor = formatBlameAuthor(line.author);
   const author = (
-    line.author ? truncate(line.author, FILE_BLAME_AUTHOR_MAX) : "unknown"
+    formattedAuthor
+      ? truncate(formattedAuthor, FILE_BLAME_AUTHOR_MAX)
+      : "unknown"
   ).padEnd(FILE_BLAME_AUTHOR_MAX, FILE_BLAME_PLACEHOLDER);
   const revision = revisionLabel(line.revision);
 

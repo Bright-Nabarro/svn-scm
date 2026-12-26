@@ -6,6 +6,7 @@ import {
   fileBlameText,
   fileBlameViewportRange,
   FILE_BLAME_AUTHOR_MAX,
+  formatBlameAuthor,
   formatBlameDate,
   revisionLabel,
   shouldRefreshFileBlameViewport,
@@ -61,6 +62,53 @@ suite("file blame formatting", () => {
         revision: "-"
       }),
       "local"
+    );
+  });
+
+  test("extracts the local part for email-style authors and preserves other names", () => {
+    assert.strictEqual(
+      formatBlameAuthor("zhang.wei@acme-corp.com"),
+      "zhang.wei"
+    );
+    assert.strictEqual(formatBlameAuthor("  lin17@qq.com  "), "lin17");
+    assert.strictEqual(formatBlameAuthor("chen_hao"), "chen_hao");
+    assert.strictEqual(formatBlameAuthor("@bot"), "@bot");
+    assert.strictEqual(formatBlameAuthor("alice@"), "alice@");
+    assert.strictEqual(formatBlameAuthor("a@b@c.com"), "a@b@c.com");
+    assert.strictEqual(formatBlameAuthor("alice @ corp"), "alice @ corp");
+    assert.strictEqual(formatBlameAuthor(undefined), "");
+    assert.strictEqual(formatBlameAuthor("   "), "");
+  });
+
+  test("formats email-style authors without the domain in active and file blame labels", () => {
+    assert.strictEqual(
+      activeBlameText({
+        line: 1,
+        revision: "42",
+        author: "zhang.wei@acme-corp.com",
+        date: "2025-01-02T03:04:05Z"
+      }),
+      "zhang.wei · 2025/01/02 · r42"
+    );
+
+    const compact = fileBlameText({
+      line: 1,
+      revision: "42",
+      author: "zhang.wei@acme-corp.com"
+    });
+    assert.strictEqual(
+      compact,
+      `${"zhang.wei".padEnd(FILE_BLAME_AUTHOR_MAX, "\u00a0")} r42`
+    );
+
+    const longLocalPart = fileBlameText({
+      line: 1,
+      revision: "7",
+      author: "alexander.maximilian@core-systems.org"
+    });
+    assert.strictEqual(
+      longLocalPart.slice(0, FILE_BLAME_AUTHOR_MAX),
+      "alexander.maxi…"
     );
   });
 

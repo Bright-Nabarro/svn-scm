@@ -663,7 +663,7 @@ suite("Blame interaction", () => {
       decorations.renderActive(target.editor, {
         line: 1,
         revision: "42",
-        author: "alice",
+        author: "alice@example.com",
         date: "2025-01-02T03:04:05Z"
       });
       assert.equal(definitions.length, 1);
