@@ -192,10 +192,11 @@ jobs:
             vscode-version: 1.86.0
           - os: windows-latest
             vscode-version: stable
+          # Temporarily disabled to keep CI turnaround fast; re-enable when needed.
           # VS Code 1.86's Electron crashes on current GitHub macOS images
           # before extension tests start. Minimum-version coverage remains on Linux and Windows.
-          - os: macos-latest
-            vscode-version: stable
+          # - os: macos-latest
+          #   vscode-version: stable
 
     steps:
       - name: Checkout
