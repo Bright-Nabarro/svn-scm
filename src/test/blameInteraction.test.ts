@@ -684,6 +684,190 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("uses viewport mode for large files with few unique revisions", () => {
+    const lineCount = 15001;
+    const lines: SvnBlameLine[] = Array.from({ length: lineCount }, (_, i) => ({
+      line: i + 1,
+      revision: String((i % 50) + 1),
+      author: i % 2 === 0 ? "alice" : "bob"
+    }));
+    const session = new BlameSession({} as Repository, lines, true, false);
+    const { editor: target, calls } = recordingEditor(
+      "/blame/large-low-rev.txt",
+      [],
+      lineCount
+    );
+    (target as any).visibleRanges = [new Range(5000, 0, 5049, 1)];
+
+    try {
+      assert.strictEqual(session.uniqueRevisionCount, 50);
+      session.renderFileBlame(target);
+
+      const columnLines = calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => item.range!.start.line);
+      assert.strictEqual(columnLines.length, 1050);
+      assert.strictEqual(Math.min(...columnLines), 4500);
+      assert.strictEqual(Math.max(...columnLines), 5549);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("renders only bounded slices for folded disjoint visible ranges", () => {
+    const lineCount = 10051;
+    const lines: SvnBlameLine[] = Array.from({ length: lineCount }, (_, i) => ({
+      line: i + 1,
+      revision: "1",
+      author: i % 2 === 0 ? "alice" : "bob"
+    }));
+    const foldedRanges: Range[] = [new Range(0, 0, 0, 1)];
+    for (let start = 499; start <= 9999; start += 500) {
+      foldedRanges.push(new Range(start, 0, start + 1, 1));
+    }
+    assert.strictEqual(foldedRanges.length, 21);
+
+    const session = new BlameSession({} as Repository, lines, true, false);
+    const { editor: target, calls } = recordingEditor(
+      "/blame/folded-large.txt",
+      [],
+      lineCount
+    );
+    (target as any).visibleRanges = foldedRanges;
+
+    try {
+      session.renderFileBlame(target);
+
+      const columnItems = calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range));
+      const renderedLines = columnItems.map(item => item.range!.start.line);
+      // [0..0] (1) + 19 * [499..500] (38) + [9999..10050] (52) = 91 lines
+      assert.strictEqual(renderedLines.length, 91);
+      assert.strictEqual(renderedLines.includes(250), false);
+      assert.strictEqual(renderedLines.includes(5250), false);
+
+      const gutterLines = calls
+        .flatMap(call => call.ranges)
+        .filter(item => item instanceof Range)
+        .map(item => item.start.line);
+      assert.strictEqual(gutterLines.length, 91);
+      assert.strictEqual(gutterLines.includes(250), false);
+
+      // Re-rendering with the same covered folded ranges is a no-op.
+      const callsAfterFirst = calls.length;
+      session.renderFileBlame(target);
+      assert.strictEqual(calls.length, callsAfterFirst);
+
+      // Unfolding a hidden block triggers an immediate refresh.
+      (target as any).visibleRanges = [
+        new Range(0, 0, 0, 1),
+        new Range(499, 0, 520, 1),
+        ...foldedRanges.slice(2)
+      ];
+      session.renderFileBlame(target);
+      assert.ok(calls.length > callsAfterFirst);
+      const refreshedColumnLines = calls
+        .slice(callsAfterFirst)
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => item.range!.start.line);
+      assert.strictEqual(refreshedColumnLines.includes(510), true);
+      assert.strictEqual(refreshedColumnLines.includes(250), false);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("renders author color gutter accurately over sliced ranges", () => {
+    const { editor: target, current } = recordingEditor(
+      "/blame/author-gutter-sliced.txt",
+      [0],
+      2000
+    );
+    const decorations = new BlameDecorations();
+    const lines: SvnBlameLine[] = [
+      { line: 1, revision: "1", author: "alice" },
+      { line: 200, revision: "2", author: "bob" },
+      { line: 500, revision: "3", author: "alice" },
+      { line: 501, revision: "4", author: "carol" },
+      { line: 1500, revision: "5", author: "bob" }
+    ];
+    const colors = new Map([
+      ["alice", "#112233"],
+      ["bob", "#445566"],
+      ["carol", "#778899"]
+    ]);
+
+    const activeLines = () =>
+      [...current.values()]
+        .flat()
+        .filter(item => item instanceof Range)
+        .map(item => item.start.line + 1)
+        .sort((a, b) => a - b);
+
+    try {
+      decorations.renderAuthorColorGutter(target, lines, colors, [
+        { from: 0, to: 0 },
+        { from: 499, to: 500 }
+      ]);
+      assert.deepStrictEqual(activeLines(), [1, 500, 501]);
+
+      // Scrolling to a single range clears previously active colors outside it.
+      decorations.renderAuthorColorGutter(target, lines, colors, {
+        from: 1490,
+        to: 1510
+      });
+      assert.deepStrictEqual(activeLines(), [1500]);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("pools follower renderOptions by background color in file blame", () => {
+    const { editor: target, calls } = recordingEditor(
+      "/blame/follower-pooling.txt",
+      [0],
+      6
+    );
+    const decorations = new BlameDecorations();
+    try {
+      decorations.renderFileBlame(
+        target,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "1", author: "alice" },
+          { line: 3, revision: "1", author: "alice" },
+          { line: 5, revision: "2", author: "bob" },
+          { line: 6, revision: "2", author: "bob" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      // Followers are set on the compact decoration type (second setDecorations call).
+      const followerItems = calls[1].ranges;
+      const byLine = new Map(
+        followerItems.map(item => [
+          item.range!.start.line + 1,
+          item.renderOptions
+        ])
+      );
+      // Lines 2 and 3 are both alice followers -> share identical renderOptions reference.
+      assert.ok(byLine.get(2));
+      assert.strictEqual(byLine.get(2), byLine.get(3));
+      // Line 4 (placeholder) and line 6 (bob follower) have distinct background colors.
+      assert.notStrictEqual(byLine.get(2), byLine.get(4));
+      assert.notStrictEqual(byLine.get(2), byLine.get(6));
+    } finally {
+      decorations.dispose();
+    }
+  });
+
   test("skips gutter rendering while file blame is enabled and restores it when disabled", () => {
     const session = new BlameSession(
       {} as Repository,

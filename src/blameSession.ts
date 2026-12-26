@@ -11,8 +11,8 @@ import {
 import { addBlameAuthorColor, BlameAuthorColorMap } from "./blameAuthorColors";
 import { BlameDecorations, fileBlameHoverMarkdown } from "./blameDecorations";
 import {
-  fileBlameViewportRange,
-  fileBlameVisibleRange,
+  fileBlameViewportRanges,
+  fileBlameVisibleRanges,
   FileBlameViewportRange,
   isBlameLogRevision,
   normalizeBlameCommitMessage,
@@ -37,7 +37,7 @@ export class BlameSession implements Disposable {
   private readonly decorations = new BlameDecorations();
   private fileBlameRendered = new WeakMap<
     TextEditor,
-    FileBlameViewportRange | undefined
+    readonly FileBlameViewportRange[] | undefined
   >();
   private revisions = new Set<string>();
   private fileBlameColumnVisible: boolean;
@@ -107,8 +107,8 @@ export class BlameSession implements Disposable {
       return;
     }
 
-    const visible = fileBlameVisibleRange(editor.visibleRanges);
-    if (!visible) {
+    const visible = fileBlameVisibleRanges(editor.visibleRanges, lineCount);
+    if (!visible.length) {
       return;
     }
 
@@ -116,15 +116,13 @@ export class BlameSession implements Disposable {
     if (
       this.fileBlameRendered.has(editor) &&
       rendered &&
-      !shouldRefreshFileBlameViewport(
-        visible.from,
-        visible.to,
-        rendered.from,
-        rendered.to,
-        undefined,
-        lineCount
-      )
+      !shouldRefreshFileBlameViewport(visible, rendered, undefined, lineCount)
     ) {
+      return;
+    }
+
+    const viewport = fileBlameViewportRanges(editor.visibleRanges, lineCount);
+    if (!viewport.length) {
       return;
     }
 
@@ -133,12 +131,10 @@ export class BlameSession implements Disposable {
       this.lines,
       false,
       this.authorColors,
-      this.fileBlameColumnVisible
+      this.fileBlameColumnVisible,
+      viewport
     );
-    this.fileBlameRendered.set(
-      editor,
-      fileBlameViewportRange(editor.visibleRanges, lineCount)
-    );
+    this.fileBlameRendered.set(editor, viewport);
   }
 
   public renderGutter(editor: TextEditor): void {
