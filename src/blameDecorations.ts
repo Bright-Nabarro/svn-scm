@@ -11,12 +11,14 @@ import {
 } from "vscode";
 import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
-  buildFileBlameRangeEntries,
-  fileBlameViewportRange,
+  buildFileBlameEntriesForRanges,
+  fileBlameViewportRanges,
   FileBlameViewportRange,
   FILE_BLAME_COLUMN_WIDTH,
+  mergeFileBlameRanges,
   normalizeBlameCommitMessage,
-  revisionLabel
+  revisionLabel,
+  sliceFileBlameLines
 } from "./blameFormat";
 import { SvnBlameLine } from "./parser/blameParser";
 
@@ -192,23 +194,37 @@ export class BlameDecorations implements Disposable {
     lines: readonly SvnBlameLine[],
     renderAll: boolean,
     authorColors?: BlameAuthorColorMap,
-    renderColumn = true
+    renderColumn = true,
+    viewportRanges?: readonly FileBlameViewportRange[]
   ): void {
-    const viewport = renderAll
+    const resolvedViewport = renderAll
       ? undefined
-      : fileBlameViewportRange(editor.visibleRanges, editor.document.lineCount);
-    if (!renderAll && !viewport) {
+      : (viewportRanges ??
+        fileBlameViewportRanges(
+          editor.visibleRanges,
+          editor.document.lineCount
+        ));
+    if (!renderAll && resolvedViewport!.length === 0) {
       return;
     }
     if (!renderColumn) {
       this.clearFileBlameColumn();
-      this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
+      this.renderAuthorColorGutter(
+        editor,
+        lines,
+        authorColors,
+        resolvedViewport
+      );
       return;
     }
-    const entries = buildFileBlameRangeEntries(
+    const targetRanges =
+      resolvedViewport ??
+      (editor.document.lineCount > 0
+        ? [{ from: 0, to: editor.document.lineCount - 1 }]
+        : []);
+    const entries = buildFileBlameEntriesForRanges(
       lines,
-      viewport ? viewport.from : 0,
-      viewport ? viewport.to : editor.document.lineCount - 1,
+      targetRanges,
       authorColors
     );
 
@@ -217,6 +233,10 @@ export class BlameDecorations implements Disposable {
     const leaderOptions = new Map<
       string,
       { before: { contentText: string; backgroundColor: string } }
+    >();
+    const followerOptions = new Map<
+      string,
+      { before: { backgroundColor: string } }
     >();
     const leaders: Array<{
       range: Range;
@@ -238,10 +258,12 @@ export class BlameDecorations implements Disposable {
           ) ?? "transparent")
         : "transparent";
       if (!entry.leader) {
-        followers.push({
-          range,
-          renderOptions: { before: { backgroundColor } }
-        });
+        let renderOptions = followerOptions.get(backgroundColor);
+        if (!renderOptions) {
+          renderOptions = { before: { backgroundColor } };
+          followerOptions.set(backgroundColor, renderOptions);
+        }
+        followers.push({ range, renderOptions });
         continue;
       }
 
@@ -258,26 +280,39 @@ export class BlameDecorations implements Disposable {
 
     editor.setDecorations(this.fileBlameLeader!, leaders);
     editor.setDecorations(this.fileBlameCompact!, followers);
-    this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
+    this.renderAuthorColorGutter(editor, lines, authorColors, resolvedViewport);
   }
 
   public renderAuthorColorGutter(
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
     authorColors?: BlameAuthorColorMap,
-    range?: FileBlameViewportRange
+    ranges?: FileBlameViewportRange | readonly FileBlameViewportRange[]
   ): void {
     if (editor.document.isClosed) return;
 
     const byColor = new Map<string, number[]>();
-    for (const line of lines) {
-      const zeroBased = line.line - 1;
-      if (range && (zeroBased < range.from || zeroBased > range.to)) continue;
-      const color = line.author ? authorColors?.get(line.author) : undefined;
-      if (!color) continue;
-      const colorLines = byColor.get(color) ?? [];
-      colorLines.push(line.line);
-      byColor.set(color, colorLines);
+    if (authorColors?.size) {
+      const collect = (slice: readonly SvnBlameLine[]) => {
+        for (const line of slice) {
+          const color = line.author ? authorColors.get(line.author) : undefined;
+          if (!color) continue;
+          const colorLines = byColor.get(color) ?? [];
+          colorLines.push(line.line);
+          byColor.set(color, colorLines);
+        }
+      };
+
+      if (ranges === undefined) {
+        collect(lines);
+      } else {
+        const targetRanges = Array.isArray(ranges)
+          ? mergeFileBlameRanges(ranges)
+          : [ranges as FileBlameViewportRange];
+        for (const range of targetRanges) {
+          collect(sliceFileBlameLines(lines, range.from, range.to));
+        }
+      }
     }
 
     for (const [color, lines] of byColor) {

@@ -1,11 +1,13 @@
 import * as assert from "assert";
 import {
+  buildFileBlameEntriesForRanges,
   buildFileBlameRangeEntries,
-  fileBlameVisibleRange,
   fileBlameText,
-  fileBlameViewportRange,
+  fileBlameViewportRanges,
+  fileBlameVisibleRanges,
   FILE_BLAME_AUTHOR_MAX,
   isBlameLogRevision,
+  mergeFileBlameRanges,
   normalizeBlameCommitMessage,
   revisionLabel,
   shouldRefreshFileBlameViewport,
@@ -151,36 +153,120 @@ suite("file blame formatting", () => {
     assert.deepStrictEqual(buildFileBlameRangeEntries([], 2, 1), []);
   });
 
-  test("pads the viewport range around the visible span", () => {
+  test("builds entries across disjoint ranges while compacting within each range", () => {
+    const entries = buildFileBlameEntriesForRanges(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "1", author: "alice" },
+        { line: 3, revision: "1", author: "alice" },
+        { line: 500, revision: "1", author: "alice" },
+        { line: 501, revision: "1", author: "alice" }
+      ],
+      [
+        { from: 499, to: 500 },
+        { from: 0, to: 0 }
+      ]
+    );
+
     assert.deepStrictEqual(
-      fileBlameViewportRange(
+      entries.map(entry => [entry.line, entry.leader, entry.text]),
+      [
+        [1, true, fileBlameText({ line: 1, revision: "1", author: "alice" })],
+        [
+          500,
+          true,
+          fileBlameText({ line: 500, revision: "1", author: "alice" })
+        ],
+        [501, false, "\u00a0"]
+      ]
+    );
+  });
+
+  test("merges overlapping and adjacent ranges without mutating input", () => {
+    const input = [
+      { from: 10, to: 15 },
+      { from: 0, to: 4 },
+      { from: 5, to: 7 },
+      { from: 12, to: 20 },
+      { from: 30, to: 25 }
+    ];
+    assert.deepStrictEqual(mergeFileBlameRanges(input), [
+      { from: 0, to: 7 },
+      { from: 10, to: 20 }
+    ]);
+    assert.deepStrictEqual(input[0], { from: 10, to: 15 });
+  });
+
+  test("pads the viewport range around a single visible span", () => {
+    assert.deepStrictEqual(
+      fileBlameViewportRanges(
         [{ start: { line: 1000 }, end: { line: 1049 } }],
         5000
       ),
-      { from: 500, to: 1549 }
+      [{ from: 500, to: 1549 }]
     );
   });
 
   test("clamps the viewport range at document edges", () => {
     assert.deepStrictEqual(
-      fileBlameViewportRange([{ start: { line: 0 }, end: { line: 10 } }], 100),
-      { from: 0, to: 99 }
+      fileBlameViewportRanges([{ start: { line: 0 }, end: { line: 10 } }], 100),
+      [{ from: 0, to: 99 }]
     );
     assert.deepStrictEqual(
-      fileBlameViewportRange(
+      fileBlameViewportRanges(
         [{ start: { line: 4900 }, end: { line: 4950 } }],
         5000
       ),
-      { from: 4400, to: 4999 }
+      [{ from: 4400, to: 4999 }]
     );
   });
 
-  test("returns no viewport range without visible ranges", () => {
-    assert.strictEqual(fileBlameViewportRange([], 100), undefined);
-    assert.strictEqual(
-      fileBlameViewportRange([{ start: { line: 0 }, end: { line: 1 } }], 0),
-      undefined
+  test("returns no viewport ranges without visible ranges or lines", () => {
+    assert.deepStrictEqual(fileBlameViewportRanges([], 100), []);
+    assert.deepStrictEqual(
+      fileBlameViewportRanges([{ start: { line: 0 }, end: { line: 1 } }], 0),
+      []
     );
+  });
+
+  test("keeps disjoint folded visible ranges bounded instead of spanning the whole file", () => {
+    const visibleRanges = [{ start: { line: 0 }, end: { line: 0 } }];
+    for (let start = 499; start <= 9999; start += 500) {
+      visibleRanges.push({ start: { line: start }, end: { line: start + 1 } });
+    }
+    assert.strictEqual(visibleRanges.length, 21);
+
+    const viewport = fileBlameViewportRanges(visibleRanges, 10051);
+    assert.strictEqual(viewport.length, 21);
+    assert.deepStrictEqual(viewport[0], { from: 0, to: 0 });
+    assert.deepStrictEqual(viewport[1], { from: 499, to: 500 });
+    assert.deepStrictEqual(viewport[20], { from: 9999, to: 10050 });
+
+    const totalRenderedLines = viewport.reduce(
+      (sum, range) => sum + (range.to - range.from + 1),
+      0
+    );
+    // 1 + 19 * 2 + 52 = 91 lines instead of 10,051
+    assert.strictEqual(totalRenderedLines, 91);
+  });
+
+  test("pads only outer edges for mid-file folded visible ranges", () => {
+    const visibleRanges = [{ start: { line: 1000 }, end: { line: 1000 } }];
+    for (let start = 1499; start <= 10999; start += 500) {
+      visibleRanges.push({ start: { line: start }, end: { line: start + 1 } });
+    }
+
+    const viewport = fileBlameViewportRanges(visibleRanges, 20000);
+    assert.strictEqual(viewport.length, 21);
+    assert.deepStrictEqual(viewport[0], { from: 500, to: 1000 });
+    assert.deepStrictEqual(viewport[1], { from: 1499, to: 1500 });
+    assert.deepStrictEqual(viewport[20], { from: 10999, to: 11500 });
+
+    const totalRenderedLines = viewport.reduce(
+      (sum, range) => sum + (range.to - range.from + 1),
+      0
+    );
+    assert.strictEqual(totalRenderedLines, 1041);
   });
 
   test("slices blame lines by an inclusive zero-based range", () => {
@@ -203,50 +289,167 @@ suite("file blame formatting", () => {
     assert.deepStrictEqual(sliceFileBlameLines(lines, 5, 4), []);
   });
 
-  test("reports the visible span", () => {
+  test("normalizes and merges visible ranges without collapsing folded gaps", () => {
     assert.deepStrictEqual(
-      fileBlameVisibleRange([
-        { start: { line: 3 }, end: { line: 9 } },
-        { start: { line: 12 }, end: { line: 15 } }
+      fileBlameVisibleRanges([
+        { start: { line: 12 }, end: { line: 15 } },
+        { start: { line: 3 }, end: { line: 6 } },
+        { start: { line: 7 }, end: { line: 9 } }
       ]),
-      { from: 3, to: 15 }
+      [
+        { from: 3, to: 9 },
+        { from: 12, to: 15 }
+      ]
     );
-    assert.strictEqual(fileBlameVisibleRange([]), undefined);
+    assert.deepStrictEqual(
+      fileBlameVisibleRanges([{ start: { line: -5 }, end: { line: 20 } }], 10),
+      [{ from: 0, to: 9 }]
+    );
+    assert.deepStrictEqual(fileBlameVisibleRanges([]), []);
   });
 
-  test("uses viewport rendering only when both limits are exceeded", () => {
+  test("uses viewport rendering when either line or revision limit is exceeded", () => {
     assert.strictEqual(shouldUseFileBlameViewport(10000, 2000), false);
-    assert.strictEqual(shouldUseFileBlameViewport(10001, 2000), false);
-    assert.strictEqual(shouldUseFileBlameViewport(10000, 2001), false);
+    assert.strictEqual(shouldUseFileBlameViewport(10001, 2000), true);
+    assert.strictEqual(shouldUseFileBlameViewport(15001, 50), true);
+    assert.strictEqual(shouldUseFileBlameViewport(10000, 2001), true);
+    assert.strictEqual(shouldUseFileBlameViewport(5000, 2001), true);
     assert.strictEqual(shouldUseFileBlameViewport(10001, 2001), true);
   });
 
   test("refreshes the viewport only near its rendered edges", () => {
     assert.strictEqual(
-      shouldRefreshFileBlameViewport(700, 900, 500, 1549),
+      shouldRefreshFileBlameViewport(
+        [{ from: 700, to: 900 }],
+        [{ from: 500, to: 1549 }]
+      ),
       false
     );
     assert.strictEqual(
-      shouldRefreshFileBlameViewport(500, 900, 500, 1549),
+      shouldRefreshFileBlameViewport(
+        [{ from: 500, to: 900 }],
+        [{ from: 500, to: 1549 }]
+      ),
       true
     );
     assert.strictEqual(
-      shouldRefreshFileBlameViewport(700, 1500, 500, 1549),
+      shouldRefreshFileBlameViewport(
+        [{ from: 700, to: 1500 }],
+        [{ from: 500, to: 1549 }]
+      ),
       true
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport([{ from: 700, to: 900 }], []),
+      true
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport([], [{ from: 500, to: 1549 }]),
+      false
     );
   });
 
   test("does not refresh a viewport clamped at a document edge", () => {
     assert.strictEqual(
-      shouldRefreshFileBlameViewport(9990, 9999, 9490, 9999, 150, 10000),
+      shouldRefreshFileBlameViewport(
+        [{ from: 9990, to: 9999 }],
+        [{ from: 9490, to: 9999 }],
+        150,
+        10000
+      ),
       false
     );
     assert.strictEqual(
-      shouldRefreshFileBlameViewport(0, 40, 0, 540, 150, 10000),
+      shouldRefreshFileBlameViewport(
+        [{ from: 0, to: 40 }],
+        [{ from: 0, to: 540 }],
+        150,
+        10000
+      ),
       false
     );
     assert.strictEqual(
-      shouldRefreshFileBlameViewport(4400, 4450, 0, 4500, 150, 10000),
+      shouldRefreshFileBlameViewport(
+        [{ from: 4400, to: 4450 }],
+        [{ from: 0, to: 4500 }],
+        150,
+        10000
+      ),
+      true
+    );
+  });
+
+  test("evaluates viewport refresh accurately for disjoint folded ranges", () => {
+    const edgeVisible = [
+      { from: 0, to: 0 },
+      { from: 499, to: 500 },
+      { from: 9999, to: 10000 }
+    ];
+    const edgeRendered = [
+      { from: 0, to: 0 },
+      { from: 499, to: 500 },
+      { from: 9999, to: 10050 }
+    ];
+    // Covered and clamped at both document edges.
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(edgeVisible, edgeRendered, 150, 10051),
+      false
+    );
+    // Unfolding an interior gap exposes unrendered lines -> must refresh.
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(
+        [
+          { from: 0, to: 0 },
+          { from: 499, to: 520 },
+          { from: 9999, to: 10000 }
+        ],
+        edgeRendered,
+        150,
+        10051
+      ),
+      true
+    );
+
+    const midRendered = [
+      { from: 1500, to: 2020 },
+      { from: 5000, to: 5520 }
+    ];
+    // Scrolling slightly within outer buffers does not refresh.
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(
+        [
+          { from: 2005, to: 2020 },
+          { from: 5000, to: 5025 }
+        ],
+        midRendered,
+        150,
+        20000
+      ),
+      false
+    );
+    // Scrolling near the outer top or bottom buffer triggers refresh.
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(
+        [
+          { from: 1600, to: 1640 },
+          { from: 5000, to: 5025 }
+        ],
+        midRendered,
+        150,
+        20000
+      ),
+      true
+    );
+    assert.strictEqual(
+      shouldRefreshFileBlameViewport(
+        [
+          { from: 2005, to: 2020 },
+          { from: 5000, to: 5400 }
+        ],
+        midRendered,
+        150,
+        20000
+      ),
       true
     );
   });

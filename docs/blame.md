@@ -19,8 +19,10 @@ Each attributed row has a low-opacity background matching its author color.
 It reuses the existing blame result,
 so enabling it does not issue another SVN command. Consecutive lines from the
 same revision are compacted into one label. A file is rendered in full unless it
-exceeds both 10,000 lines and 2,000 unique revisions; those files render the
-visible range plus at least 500 lines of padding. Edits refresh the column after
+exceeds 10,000 lines or 2,000 unique revisions; those files render the visible
+ranges plus at least 500 lines of outer padding above the first visible range
+and below the last visible range, skipping hidden folded lines between disjoint
+visible ranges. Edits refresh the column after
 a short pause. Edited or newly inserted lines keep a blank placeholder so the
 code column stays aligned. File blame mode and the column's hidden or visible
 state are preserved when auto-blame reloads the file after saving. The column is
