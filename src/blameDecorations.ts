@@ -15,6 +15,7 @@ import {
   fileBlameViewportRange,
   FileBlameViewportRange,
   FILE_BLAME_COLUMN_WIDTH,
+  normalizeBlameCommitMessage,
   revisionLabel
 } from "./blameFormat";
 import { SvnBlameLine } from "./parser/blameParser";
@@ -66,14 +67,22 @@ function formatDate(value?: string): string {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
-function hoverText(line: SvnBlameLine, log?: string): string {
-  const parts = [`r${line.revision}`];
+export function blameHoverMarkdown(
+  line: SvnBlameLine,
+  log?: string
+): MarkdownString {
+  const md = new MarkdownString();
+  const parts = [revisionLabel(line.revision)];
   if (line.author) parts.push(line.author);
   if (line.date) parts.push(formatDate(line.date));
 
-  let text = parts.join(" · ");
-  if (log) text += `\n\n${log}`;
-  return text;
+  md.appendText(parts.join(" · "));
+  const message = normalizeBlameCommitMessage(log);
+  if (message) {
+    md.appendMarkdown("\n\n");
+    md.appendText(message);
+  }
+  return md;
 }
 
 export function fileBlameHoverMarkdown(
@@ -89,9 +98,10 @@ export function fileBlameHoverMarkdown(
     md.appendText(formatDate(line.date));
   }
   md.appendMarkdown(" · `" + revisionLabel(line.revision) + "`");
-  if (log) {
+  const message = normalizeBlameCommitMessage(log);
+  if (message) {
     md.appendMarkdown("\n\n");
-    md.appendText(log);
+    md.appendText(message);
   }
   return md;
 }
@@ -150,7 +160,7 @@ export class BlameDecorations implements Disposable {
         decoration,
         revisionLines.map(line => ({
           range: new Range(line.line - 1, 0, line.line - 1, 0),
-          hoverMessage: hoverText(line, logs.get(revision))
+          hoverMessage: blameHoverMarkdown(line, logs.get(revision))
         }))
       );
     }
@@ -355,7 +365,7 @@ export class BlameDecorations implements Disposable {
     editor.setDecorations(this.active, [
       {
         range: new Range(end, end),
-        hoverMessage: hoverText(line, log)
+        hoverMessage: blameHoverMarkdown(line, log)
       }
     ]);
   }

@@ -40,6 +40,7 @@ import {
 import { matchAll } from "./util/globMatch";
 import { parseDiffXml } from "./parser/diffParser";
 import { parseBlameXml, SvnBlameLine } from "./parser/blameParser";
+import { isBlameLogRevision } from "./blameFormat";
 
 export class Repository {
   public get usesPerDirectoryMetadata(): boolean {
@@ -197,7 +198,7 @@ export class Repository {
     revision: string,
     signal?: AbortSignal
   ): Promise<ISvnLogEntry | undefined> {
-    if (!/^\\d+$/.test(revision)) {
+    if (!isBlameLogRevision(revision)) {
       return undefined;
     }
 

@@ -40,6 +40,18 @@ export function revisionLabel(revision: string): string {
   return revision === "-" ? "local" : `r${revision}`;
 }
 
+export function isBlameLogRevision(revision: string): boolean {
+  return /^\d+$/.test(revision);
+}
+
+export function normalizeBlameCommitMessage(log?: string): string | undefined {
+  if (!log) {
+    return undefined;
+  }
+  const normalized = log.replace(/\r\n?/g, "\n").trim();
+  return normalized.length > 0 ? normalized : undefined;
+}
+
 function truncate(value: string, max: number): string {
   return value.length <= max
     ? value
