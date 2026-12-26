@@ -9,7 +9,7 @@ SVN for VSCode can annotate a saved, versioned file with the revision that last 
 - **SVN: Toggle File Blame** adds or removes file blame mode, including the left-side file blame column and author gutter.
 - **SVN: Toggle File Blame Column** hides or restores only the left-side file blame column. It is also available from the line-number/gutter context menu and keeps the author gutter and selected-line annotation.
 
-When blame is active, the editor gutter groups lines by revision. The active line also shows its revision and author inline. Hovering a decorated line shows revision, author and date. The commit message is loaded lazily for the selected revision instead of fetching log messages for every revision up front.
+When blame is active, the editor gutter groups lines by revision. The active line also shows its author, date and revision inline. Hovering a decorated line shows revision, author and date. The commit message is loaded lazily for the selected revision instead of fetching log messages for every revision up front.
 
 ## File blame
 

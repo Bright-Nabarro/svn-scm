@@ -1,10 +1,12 @@
 import * as assert from "assert";
 import {
+  activeBlameText,
   buildFileBlameRangeEntries,
   fileBlameVisibleRange,
   fileBlameText,
   fileBlameViewportRange,
   FILE_BLAME_AUTHOR_MAX,
+  formatBlameDate,
   revisionLabel,
   shouldRefreshFileBlameViewport,
   shouldUseFileBlameViewport,
@@ -15,6 +17,51 @@ suite("file blame formatting", () => {
   test("labels committed and local revisions", () => {
     assert.strictEqual(revisionLabel("123"), "r123");
     assert.strictEqual(revisionLabel("-"), "local");
+  });
+
+  test("formats valid blame dates as UTC YYYY/MM/DD and skips invalid values", () => {
+    assert.strictEqual(
+      formatBlameDate("2025-01-02T03:04:05.000000Z"),
+      "2025/01/02"
+    );
+    assert.strictEqual(formatBlameDate(undefined), "");
+    assert.strictEqual(formatBlameDate(""), "");
+    assert.strictEqual(formatBlameDate("not-a-date"), "");
+  });
+
+  test("formats active-line blame text with author, date, and revision", () => {
+    assert.strictEqual(
+      activeBlameText({
+        line: 1,
+        revision: "42",
+        author: "alice",
+        date: "2025-01-02T03:04:05Z"
+      }),
+      "alice · 2025/01/02 · r42"
+    );
+    assert.strictEqual(
+      activeBlameText({
+        line: 1,
+        revision: "42",
+        author: "alice"
+      }),
+      "alice · r42"
+    );
+    assert.strictEqual(
+      activeBlameText({
+        line: 1,
+        revision: "42",
+        date: "2025-01-02T03:04:05Z"
+      }),
+      "2025/01/02 · r42"
+    );
+    assert.strictEqual(
+      activeBlameText({
+        line: 1,
+        revision: "-"
+      }),
+      "local"
+    );
   });
 
   test("aligns author and revision", () => {

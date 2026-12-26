@@ -11,6 +11,7 @@ import {
 } from "vscode";
 import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
+  activeBlameText,
   buildFileBlameRangeEntries,
   fileBlameViewportRange,
   FileBlameViewportRange,
@@ -345,7 +346,7 @@ export class BlameDecorations implements Disposable {
 
     this.active = window.createTextEditorDecorationType({
       after: {
-        contentText: `  r${line.revision}${line.author ? ` · ${line.author}` : ""}`,
+        contentText: `  ${activeBlameText(line)}`,
         color: new ThemeColor("editorCodeLens.foreground"),
         margin: "0 0 0 2em"
       }

@@ -40,6 +40,35 @@ export function revisionLabel(revision: string): string {
   return revision === "-" ? "local" : `r${revision}`;
 }
 
+export function formatBlameDate(value?: string): string {
+  if (!value) {
+    return "";
+  }
+
+  const date = new Date(value);
+  if (Number.isNaN(date.valueOf())) {
+    return "";
+  }
+
+  const year = String(date.getUTCFullYear()).padStart(4, "0");
+  const month = String(date.getUTCMonth() + 1).padStart(2, "0");
+  const day = String(date.getUTCDate()).padStart(2, "0");
+  return `${year}/${month}/${day}`;
+}
+
+export function activeBlameText(line: SvnBlameLine): string {
+  const parts: string[] = [];
+  if (line.author) {
+    parts.push(line.author);
+  }
+  const date = formatBlameDate(line.date);
+  if (date) {
+    parts.push(date);
+  }
+  parts.push(revisionLabel(line.revision));
+  return parts.join(" · ");
+}
+
 function truncate(value: string, max: number): string {
   return value.length <= max
     ? value

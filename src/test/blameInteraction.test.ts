@@ -642,6 +642,33 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("renders active-line inline blame with author, date, and revision", () => {
+    const definitions: Array<{ after?: { contentText?: string } }> = [];
+    const original = window.createTextEditorDecorationType;
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      definitions.push(options as { after?: { contentText?: string } });
+      return { dispose() {} };
+    };
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/active-inline.txt", [0], 1);
+    try {
+      decorations.renderActive(target.editor, {
+        line: 1,
+        revision: "42",
+        author: "alice",
+        date: "2025-01-02T03:04:05Z"
+      });
+      assert.equal(definitions.length, 1);
+      assert.strictEqual(
+        definitions[0].after?.contentText,
+        "  alice · 2025/01/02 · r42"
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
   test("tracks gutter revisions per editor", () => {
     const first = recordingEditor("/blame/shared.txt", [0]);
     const second = recordingEditor("/blame/shared.txt", [0]);
