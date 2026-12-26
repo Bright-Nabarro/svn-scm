@@ -2,6 +2,7 @@ import * as path from "path";
 import {
   commands,
   Disposable,
+  env,
   languages,
   ProgressLocation,
   TextDocument,
@@ -20,12 +21,13 @@ import {
 } from "./source_control_manager";
 import { SvnCancellationError } from "./svnProcess";
 import { canBlameStatus } from "./blameEligibility";
-import { Status } from "./common/types";
+import { Status, SvnUriAction } from "./common/types";
 import {
   blameAuthorPalette,
   BlameIgnoreWhitespace,
   blameIgnoreWhitespace
 } from "./helpers/settingValues";
+import { toSvnUri } from "./uri";
 
 interface PendingBlame {
   repository?: Repository;
@@ -59,6 +61,36 @@ export class BlameController implements Disposable {
       commands.registerCommand(
         "svn.blame.toggleFileBlameColumn",
         (resource?: { uri?: Uri }) => this.toggleFileBlameColumn(resource?.uri)
+      ),
+      commands.registerCommand(
+        "svn.blame.copyRevision",
+        async (revision?: string) => {
+          if (typeof revision === "string" && /^\d+$/.test(revision)) {
+            await env.clipboard.writeText(revision);
+          }
+        }
+      ),
+      commands.registerCommand(
+        "svn.blame.openRevisionLog",
+        async (workspaceRoot?: string, revision?: string) => {
+          if (
+            typeof workspaceRoot !== "string" ||
+            !workspaceRoot ||
+            typeof revision !== "string" ||
+            !/^\d+$/.test(revision)
+          ) {
+            return;
+          }
+          const resource = toSvnUri(
+            Uri.file(workspaceRoot),
+            SvnUriAction.LOG_REVISION,
+            { revision: Number(revision) }
+          );
+          const uri = resource.with({
+            path: path.posix.join(resource.path, "svn.log")
+          });
+          await commands.executeCommand<void>("vscode.open", uri);
+        }
       ),
       languages.registerHoverProvider(
         { scheme: "file" },

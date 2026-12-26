@@ -15,8 +15,10 @@ import {
 import { BlameController } from "../blameController";
 import { BLAME_AUTHOR_PALETTE } from "../blameAuthorColors";
 import {
+  activeBlameHoverMarkdown,
   BlameDecorations,
-  FILE_BLAME_AUTHOR_BAR_WIDTH_PX
+  FILE_BLAME_AUTHOR_BAR_WIDTH_PX,
+  fileBlameHoverMarkdown
 } from "../blameDecorations";
 import { BlameSession } from "../blameSession";
 import { SvnBlameLine } from "../parser/blameParser";
@@ -269,7 +271,12 @@ suite("Blame interaction", () => {
       clearAuthorGutter() {},
       renderGutter() {},
       dispose() {},
-      renderActive: (target: TextEditor, _blame: unknown, message?: string) => {
+      renderActive: (
+        target: TextEditor,
+        _blame: unknown,
+        entry?: ISvnLogEntry | string
+      ) => {
+        const message = typeof entry === "string" ? entry : entry?.msg;
         rendered.push([target.selection.active.line, message]);
       }
     };
@@ -676,6 +683,84 @@ suite("Blame interaction", () => {
     } finally {
       decorations.dispose();
       (window as any).createTextEditorDecorationType = original;
+    }
+  });
+
+  test("renders expanded commit panel markdown for right-side hover while keeping left hover concise", () => {
+    const line: SvnBlameLine = {
+      line: 1,
+      revision: "2755",
+      author: "wang.fang@fintech.cn",
+      date: "2022-09-06T03:44:33.000000Z"
+    };
+    const logEntry: ISvnLogEntry = {
+      revision: "2755",
+      author: "wang.fang@fintech.cn",
+      date: "2022-09-06T03:44:33.000000Z",
+      msg: "feat(auth): harden token check\n\nReviewed-by: alice",
+      paths: Array.from({ length: 12 }, (_, index) => ({
+        _: `/trunk/src/file-${index}.ts`,
+        action: index === 0 ? "A" : "M",
+        kind: "file"
+      }))
+    };
+
+    const loadingMd = activeBlameHoverMarkdown(line, { loading: true });
+    assert.match(loadingMd.value, /Loading commit details/);
+    assert.strictEqual(loadingMd.supportThemeIcons, true);
+
+    const expandedMd = activeBlameHoverMarkdown(line, {
+      log: logEntry,
+      workspaceRoot: "/tmp/wc"
+    });
+    assert.match(expandedMd.value, /wang\.fang@fintech\.cn/);
+    assert.match(expandedMd.value, /`r2755`/);
+    assert.match(expandedMd.value, /feat\\\(auth\\\):.*harden.*token.*check/);
+    assert.match(expandedMd.value, /Reviewed-by:.*alice/);
+    assert.match(expandedMd.value, /Changed Files \(12\)/);
+    assert.match(expandedMd.value, /`A` \/trunk\/src\/file-0\.ts/);
+    assert.match(expandedMd.value, /and 2 more file\(s\)/);
+    assert.match(expandedMd.value, /command:svn\.blame\.copyRevision/);
+    assert.match(expandedMd.value, /command:svn\.blame\.openRevisionLog/);
+    assert.deepStrictEqual(expandedMd.isTrusted, {
+      enabledCommands: ["svn.blame.copyRevision", "svn.blame.openRevisionLog"]
+    });
+
+    const leftMd = fileBlameHoverMarkdown(line, logEntry.msg);
+    assert.doesNotMatch(leftMd.value, /Changed Files/);
+    assert.doesNotMatch(leftMd.value, /command:svn\.blame/);
+  });
+
+  test("skips blameLog lookup in BlameSession.select when svn.blame.inline is disabled", async () => {
+    let calls = 0;
+    const originalGetConfig = workspace.getConfiguration;
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string) => (key === "blame.inline" ? false : undefined)
+    });
+    const session = new BlameSession(
+      {
+        blameLog: async () => {
+          calls++;
+          return {
+            revision: "7",
+            author: "alice",
+            date: "2025-01-01T00:00:00Z",
+            msg: "should not load",
+            paths: []
+          };
+        }
+      } as unknown as Repository,
+      [{ line: 1, revision: "7", author: "alice" }],
+      true,
+      false
+    );
+    const target = editor("/blame/inline-disabled.txt");
+    try {
+      await session.select(target);
+      assert.strictEqual(calls, 0);
+    } finally {
+      session.dispose();
+      (workspace as any).getConfiguration = originalGetConfig;
     }
   });
 
@@ -2142,6 +2227,29 @@ suite("Blame interaction", () => {
         (controller as any).sessions.has(active.document.uri.fsPath),
         true
       );
+    });
+
+    test("opens the revision log document via svn.blame.openRevisionLog", async () => {
+      const openedUris: Uri[] = [];
+      stub(commands, "executeCommand", async (command: string, uri?: Uri) => {
+        if (command === "vscode.open" && uri) {
+          openedUris.push(uri);
+        }
+      });
+
+      const handler = commandHandlers.get("svn.blame.openRevisionLog") as (
+        root?: string,
+        rev?: string
+      ) => Promise<void>;
+      assert.ok(handler);
+
+      await handler("/tmp/wc", "-");
+      assert.strictEqual(openedUris.length, 0);
+
+      await handler("/tmp/wc", "2755");
+      assert.strictEqual(openedUris.length, 1);
+      assert.strictEqual(openedUris[0].scheme, "svn");
+      assert.match(openedUris[0].path, /svn\.log$/);
     });
   });
 });

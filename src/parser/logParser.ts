@@ -6,15 +6,19 @@ export async function parseSvnLog(content: string): Promise<ISvnLogEntry[]> {
   return new Promise<ISvnLogEntry[]>((resolve, reject) => {
     xml2js.parseString(content, xml2jsParseSettings, (err, result) => {
       if (err) {
-        reject();
+        reject(err);
+        return;
       }
       let transformed = [];
-      if (Array.isArray(result.logentry)) {
+      if (Array.isArray(result?.logentry)) {
         transformed = result.logentry;
-      } else if (typeof result.logentry === "object") {
+      } else if (result?.logentry && typeof result.logentry === "object") {
         transformed = [result.logentry];
       }
       for (const logentry of transformed) {
+        if (typeof logentry.msg !== "string") {
+          logentry.msg = "";
+        }
         if (logentry.paths === undefined) {
           logentry.paths = [];
         } else if (Array.isArray(logentry.paths.path)) {

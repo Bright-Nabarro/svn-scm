@@ -202,15 +202,18 @@ export class Repository {
     revision: string,
     signal?: AbortSignal
   ): Promise<ISvnLogEntry | undefined> {
-    if (!/^\\d+$/.test(revision)) {
+    if (!/^\d+$/.test(revision)) {
       return undefined;
     }
 
     const target = this.removeAbsolutePath(file);
-    const result = await this.exec(["log", "--xml", "-r", revision, target], {
-      logReason: "blame-log",
-      signal
-    });
+    const result = await this.exec(
+      ["log", "--xml", "-v", "-r", revision, target],
+      {
+        logReason: "blame-log",
+        signal
+      }
+    );
     return (await parseSvnLog(result.stdout))[0];
   }
 

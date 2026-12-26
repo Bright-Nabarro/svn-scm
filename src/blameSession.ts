@@ -5,7 +5,8 @@ import {
   Range,
   TextDocument,
   TextDocumentChangeEvent,
-  TextEditor
+  TextEditor,
+  workspace
 } from "vscode";
 import {
   BlameAuthorColorMap,
@@ -19,6 +20,7 @@ import {
   shouldRefreshFileBlameViewport,
   shouldUseFileBlameViewport
 } from "./blameFormat";
+import { blameInline } from "./helpers/settingValues";
 import { shiftBlameLines } from "./blameModel";
 import { SvnBlameLine } from "./parser/blameParser";
 import { Repository } from "./repository";
@@ -26,7 +28,7 @@ import { SvnCancellationError } from "./svnProcess";
 import { ISvnLogEntry } from "./common/types";
 
 export class BlameSession implements Disposable {
-  private readonly logs = new Map<string, string>();
+  private readonly logs = new Map<string, ISvnLogEntry>();
   private authorColors: Map<string, string>;
   private readonly decorations = new BlameDecorations();
   private fileBlameRendered = new WeakMap<
@@ -282,7 +284,7 @@ export class BlameSession implements Disposable {
       document.lineAt(position.line).text.length
     );
     return new Hover(
-      fileBlameHoverMarkdown(line, this.logs.get(line.revision)),
+      fileBlameHoverMarkdown(line, this.logs.get(line.revision)?.msg),
       range
     );
   }
@@ -299,7 +301,18 @@ export class BlameSession implements Disposable {
     }
 
     this.decorations.clearActive();
-    if (!blame) return;
+    if (!blame || (!this.blameEnabled && !this.fileBlameEnabled)) return;
+
+    const inlineEnabled = blameInline(
+      workspace.getConfiguration("svn", editor.document.uri).get("blame.inline")
+    );
+    if (!inlineEnabled) {
+      if (this.pendingLog) {
+        this.pendingLog.controller.abort();
+        this.pendingLog = undefined;
+      }
+      return;
+    }
 
     const isCurrent = () =>
       !this.disposed &&
@@ -307,19 +320,26 @@ export class BlameSession implements Disposable {
       !editor.document.isClosed &&
       editor.selection.active.line + 1 === selectedLine;
 
-    const renderActive = () => {
+    const canFetchLog =
+      !this.logs.has(blame.revision) && /^\d+$/.test(blame.revision);
+
+    const renderActive = (loading: boolean) => {
       if (!isCurrent()) return;
       if (!this.blameEnabled && !this.fileBlameEnabled) return;
       this.decorations.renderActive(
         editor,
         blame,
-        this.logs.get(blame.revision)
+        this.logs.get(blame.revision),
+        {
+          loading,
+          workspaceRoot: this.repository.workspaceRoot
+        }
       );
     };
 
-    renderActive();
+    renderActive(canFetchLog);
 
-    if (this.logs.has(blame.revision) || !/^\d+$/.test(blame.revision)) {
+    if (!canFetchLog) {
       return;
     }
 
@@ -341,17 +361,22 @@ export class BlameSession implements Disposable {
 
     try {
       const entry = await request.promise;
-      if (!entry || controller.signal.aborted || !isCurrent()) return;
+      if (controller.signal.aborted || !isCurrent()) return;
+      if (!entry) {
+        renderActive(false);
+        return;
+      }
 
-      this.logs.set(blame.revision, entry.msg || "");
+      this.logs.set(blame.revision, entry);
       this.renderGutter(editor);
-      renderActive();
+      renderActive(false);
     } catch (error) {
       if (
         !(error instanceof SvnCancellationError) &&
         !controller.signal.aborted
       ) {
         // Per-line blame remains useful even if revision details are unavailable.
+        renderActive(false);
       }
     } finally {
       if (this.pendingLog === request) {

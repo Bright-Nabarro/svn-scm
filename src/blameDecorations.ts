@@ -26,9 +26,15 @@ import {
   blameInline,
   DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY
 } from "./helpers/settingValues";
+import { ISvnLogEntry } from "./common/types";
 import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
+const ACTIVE_BLAME_MAX_CHANGED_FILES = 10;
+const BLAME_HOVER_COMMANDS = [
+  "svn.blame.copyRevision",
+  "svn.blame.openRevisionLog"
+] as const;
 export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
 export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY =
   DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY;
@@ -107,6 +113,90 @@ export function fileBlameHoverMarkdown(
   return md;
 }
 
+export interface ActiveBlameHoverContext {
+  log?: ISvnLogEntry;
+  loading?: boolean;
+  workspaceRoot?: string;
+}
+
+function appendMultilineText(md: MarkdownString, value: string): void {
+  const lines = value.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    if (index > 0) {
+      md.appendMarkdown("  \n");
+    }
+    md.appendText(lines[index]);
+  }
+}
+
+export function activeBlameHoverMarkdown(
+  line: SvnBlameLine,
+  context: ActiveBlameHoverContext = {}
+): MarkdownString {
+  const md = new MarkdownString("", true);
+  const author = context.log?.author || line.author || "unknown";
+  const date = formatDate(context.log?.date || line.date);
+  const revLabel = revisionLabel(line.revision);
+
+  md.appendMarkdown("$(account) **");
+  md.appendText(author);
+  md.appendMarkdown("**");
+  if (date) {
+    md.appendMarkdown(" · ");
+    md.appendText(date);
+  }
+  md.appendMarkdown(` · \`${revLabel}\``);
+
+  const isCommitted = /^\d+$/.test(line.revision);
+  if (context.log) {
+    const message = context.log.msg?.trim();
+    md.appendMarkdown("\n\n---\n\n");
+    if (message) {
+      appendMultilineText(md, message);
+    } else {
+      md.appendMarkdown("*(no commit message)*");
+    }
+
+    const paths = context.log.paths ?? [];
+    if (paths.length > 0) {
+      md.appendMarkdown(
+        `\n\n---\n\n$(files) **Changed Files (${paths.length})**\n`
+      );
+      const visible = paths.slice(0, ACTIVE_BLAME_MAX_CHANGED_FILES);
+      for (const entry of visible) {
+        md.appendMarkdown(`\n- \`${entry.action || "M"}\` `);
+        md.appendText(entry._);
+      }
+      if (paths.length > visible.length) {
+        md.appendMarkdown(
+          `\n- *… and ${paths.length - visible.length} more file(s)*`
+        );
+      }
+    }
+  } else if (context.loading && isCommitted) {
+    md.appendMarkdown("\n\n---\n\n$(loading~spin) *Loading commit details…*");
+  }
+
+  if (isCommitted) {
+    const copyArgs = encodeURIComponent(JSON.stringify([line.revision]));
+    const actions = [
+      `[$(copy) Copy ${revLabel}](command:svn.blame.copyRevision?${copyArgs})`
+    ];
+    if (context.workspaceRoot) {
+      const openArgs = encodeURIComponent(
+        JSON.stringify([context.workspaceRoot, line.revision])
+      );
+      actions.push(
+        `[$(output) Open Full Log](command:svn.blame.openRevisionLog?${openArgs})`
+      );
+    }
+    md.appendMarkdown(`\n\n---\n\n${actions.join("  ·  ")}`);
+    md.isTrusted = { enabledCommands: BLAME_HOVER_COMMANDS };
+  }
+
+  return md;
+}
+
 export class BlameDecorations implements Disposable {
   private readonly gutter = new Map<string, TextEditorDecorationType>();
   private activeGutterRevisions = new WeakMap<TextEditor, Set<string>>();
@@ -121,7 +211,7 @@ export class BlameDecorations implements Disposable {
   public renderGutter(
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
-    logs: ReadonlyMap<string, string>
+    logs: ReadonlyMap<string, ISvnLogEntry | string>
   ): void {
     const showGutter = workspace
       .getConfiguration("svn", editor.document.uri)
@@ -161,10 +251,14 @@ export class BlameDecorations implements Disposable {
       }
       editor.setDecorations(
         decoration,
-        revisionLines.map(line => ({
-          range: new Range(line.line - 1, 0, line.line - 1, 0),
-          hoverMessage: hoverText(line, logs.get(revision))
-        }))
+        revisionLines.map(line => {
+          const cached = logs.get(revision);
+          const msg = typeof cached === "string" ? cached : cached?.msg;
+          return {
+            range: new Range(line.line - 1, 0, line.line - 1, 0),
+            hoverMessage: hoverText(line, msg)
+          };
+        })
       );
     }
 
@@ -381,7 +475,8 @@ export class BlameDecorations implements Disposable {
   public renderActive(
     editor: TextEditor,
     line: SvnBlameLine,
-    log?: string
+    log?: ISvnLogEntry | string,
+    context?: { loading?: boolean; workspaceRoot?: string }
   ): void {
     this.clearActive();
 
@@ -405,11 +500,25 @@ export class BlameDecorations implements Disposable {
       }
     });
 
+    const logEntry: ISvnLogEntry | undefined =
+      typeof log === "string"
+        ? {
+            revision: line.revision,
+            author: line.author ?? "",
+            date: line.date ?? "",
+            msg: log,
+            paths: []
+          }
+        : log;
     const end = editor.document.lineAt(zeroBased).range.end;
     editor.setDecorations(this.active, [
       {
         range: new Range(end, end),
-        hoverMessage: hoverText(line, log)
+        hoverMessage: activeBlameHoverMarkdown(line, {
+          log: logEntry,
+          loading: context?.loading,
+          workspaceRoot: context?.workspaceRoot
+        })
       }
     ]);
   }
