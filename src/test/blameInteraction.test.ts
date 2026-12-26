@@ -418,6 +418,7 @@ suite("Blame interaction", () => {
       for (const icon of icons) {
         assert.match(icon, /<rect /);
         assert.doesNotMatch(icon, /<circle /);
+        assert.match(icon, /preserveAspectRatio="none"/);
         assert.match(icon, /fill-opacity="0\.6"/);
         assert.match(
           icon,
@@ -427,7 +428,11 @@ suite("Blame interaction", () => {
       assert.ok(icons.some(icon => icon.includes("rgb(17,34,51)")));
       assert.ok(icons.some(icon => icon.includes("rgb(68,85,102)")));
       assert.ok(
-        gutterTypes.every(definition => definition.gutterIconSize === "contain")
+        gutterTypes.every(
+          definition =>
+            definition.gutterIconSize ===
+            `${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}px 100%`
+        )
       );
     } finally {
       decorations.dispose();

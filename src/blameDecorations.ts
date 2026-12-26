@@ -47,9 +47,9 @@ function gutterIconForColor(color: string): Uri | undefined {
   if (!channels) {
     return undefined;
   }
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 18 18"><rect fill="rgb(${channels.join(
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1" viewBox="0 0 ${FILE_BLAME_AUTHOR_BAR_WIDTH_PX} 1" preserveAspectRatio="none"><rect fill="rgb(${channels.join(
     ","
-  )})" fill-opacity="${FILE_BLAME_AUTHOR_BAR_OPACITY}" x="8" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="18"/></svg>`;
+  )})" fill-opacity="${FILE_BLAME_AUTHOR_BAR_OPACITY}" x="0" y="0" width="${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}" height="1"/></svg>`;
   return Uri.parse(`data:image/svg+xml,${encodeURIComponent(svg)}`);
 }
 
@@ -278,7 +278,7 @@ export class BlameDecorations implements Disposable {
         if (!icon) continue;
         decoration = window.createTextEditorDecorationType({
           gutterIconPath: icon,
-          gutterIconSize: "contain"
+          gutterIconSize: `${FILE_BLAME_AUTHOR_BAR_WIDTH_PX}px 100%`
         });
         this.authorGutter.set(color, decoration);
       }
