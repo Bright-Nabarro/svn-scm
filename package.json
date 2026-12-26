@@ -209,6 +209,30 @@
                 "icon": "$(trash)"
             },
             {
+                "command": "svn.itemlog.filter",
+                "category": "SVN",
+                "title": "Search File History",
+                "icon": "$(search)"
+            },
+            {
+                "command": "svn.itemlog.selectRange",
+                "category": "SVN",
+                "title": "Select File History Range",
+                "icon": "$(calendar)"
+            },
+            {
+                "command": "svn.itemlog.loadAll",
+                "category": "SVN",
+                "title": "Load All File History",
+                "icon": "$(cloud-download)"
+            },
+            {
+                "command": "svn.itemlog.clearFilter",
+                "category": "SVN",
+                "title": "Clear File History Filter",
+                "icon": "$(clear-all)"
+            },
+            {
                 "command": "svn.itemlog.copymsg",
                 "category": "SVN",
                 "title": "Copy message"
@@ -556,11 +580,23 @@
                     "when": "false"
                 },
                 {
+                    "command": "svn.itemlog.clearFilter",
+                    "when": "false"
+                },
+                {
                     "command": "svn.itemlog.copymsg",
                     "when": "false"
                 },
                 {
                     "command": "svn.itemlog.copyrevision",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.itemlog.filter",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.itemlog.loadAll",
                     "when": "false"
                 },
                 {
@@ -577,6 +613,10 @@
                 },
                 {
                     "command": "svn.itemlog.refresh",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.itemlog.selectRange",
                     "when": "false"
                 },
                 {
@@ -788,9 +828,24 @@
                     "group": "navigation@5"
                 },
                 {
+                    "command": "svn.itemlog.filter",
+                    "when": "view == itemlog",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "svn.itemlog.selectRange",
+                    "when": "view == itemlog",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "svn.itemlog.clearFilter",
+                    "when": "view == itemlog && svn.itemlog.filtered",
+                    "group": "navigation@3"
+                },
+                {
                     "command": "svn.itemlog.refresh",
                     "when": "view == itemlog",
-                    "group": "navigation"
+                    "group": "navigation@4"
                 },
                 {
                     "command": "svn.branchchanges.refresh",

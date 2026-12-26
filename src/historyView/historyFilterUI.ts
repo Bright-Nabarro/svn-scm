@@ -20,6 +20,7 @@ interface IRangeQuickPickItem extends QuickPickItem {
 }
 
 export async function promptHistoryKeyword(options: {
+  title?: string;
   currentKeyword?: string;
   rangeLabel?: string;
   loadedCount?: number;
@@ -29,7 +30,7 @@ export async function promptHistoryKeyword(options: {
     : "Defaults to Last 1 Day (min 500 commits)";
 
   const value = await window.showInputBox({
-    title: "Search SVN History",
+    title: options.title ?? "Search SVN History",
     value: options.currentKeyword ?? "",
     placeHolder: "Message, author, or revision (e.g. alice login, r18500)",
     prompt

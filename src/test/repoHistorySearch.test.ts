@@ -91,8 +91,6 @@ suite("SVN History Search and Range Tests", () => {
     state.logCache = new Map();
     state._dispose = [];
     state.inputBoxes = new Set();
-    state.filter = {};
-    state.rangeAutoApplied = false;
     state.disposed = false;
     state.treeView = treeView;
     state.cacheRepository(repository);
@@ -101,6 +99,7 @@ suite("SVN History Search and Range Tests", () => {
       provider,
       treeView,
       dispose: () => {
+        state._filterController?.dispose();
         state.treeView = undefined;
         emitter.dispose();
       }
@@ -214,6 +213,57 @@ suite("SVN History Search and Range Tests", () => {
         item => item.kind === LogTreeItemKind.Commit
       );
       assert.equal(restored.length, browseCount);
+    } finally {
+      dispose();
+    }
+  });
+
+  test("closing the last repository clears active filter banner and ignores stale lazy range fetches", async () => {
+    const { provider, treeView, dispose } = createProvider();
+    const state = provider as any;
+
+    try {
+      await provider.applyKeywordFilter("auth");
+      assert.match(treeView.message ?? "", /Keyword: "auth"/);
+
+      // Removing the last repository clears stale filter state and banner.
+      state.sourceControlManager = { repositories: [] };
+      state.removeCachedRepository(repository);
+      assert.equal(treeView.message, undefined);
+      assert.equal(treeView.description, undefined);
+
+      // Stale lazy ensureRangeEntries after reset must not repopulate rangeCache.
+      state.sourceControlManager = sourceControlManager;
+      state.cacheRepository(repository);
+      await provider.applyRangeFilter(createAllHistoryRange());
+      const cached = state.logCache.values().next().value;
+      cached.rangeCache = undefined;
+
+      let resolveLog!: (entries: ISvnLogEntry[]) => void;
+      const pendingLog = new Promise<ISvnLogEntry[]>(resolve => {
+        resolveLog = resolve;
+      });
+      const originalLog = repository.log.bind(repository);
+      (repository as any).log = () => pendingLog;
+
+      try {
+        const lazyFetch = state.filterController.ensureRangeEntries(cached);
+        provider.resetFilterAndRange();
+        resolveLog([
+          {
+            revision: "99",
+            author: "tester",
+            date: new Date().toISOString(),
+            msg: "late",
+            paths: []
+          }
+        ]);
+        const result = await lazyFetch;
+        assert.equal(result, undefined);
+        assert.equal(cached.rangeCache, undefined);
+      } finally {
+        (repository as any).log = originalLog;
+      }
     } finally {
       dispose();
     }

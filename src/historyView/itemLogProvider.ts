@@ -5,19 +5,25 @@ import {
   Disposable,
   Event,
   EventEmitter,
+  TabInputText,
+  TabInputTextDiff,
   TextEditor,
   ThemeIcon,
   TreeDataProvider,
   TreeItem,
   TreeItemCollapsibleState,
+  TreeView,
   Uri,
   window
 } from "vscode";
 import { ISvnLogEntry, Operation } from "../common/types";
 import { Repository } from "../repository";
 import { SourceControlManager } from "../source_control_manager";
-import { dispose, pathEquals, unwrap } from "../util";
+import { resolveHistoricalLocalUri } from "../temp_svn_fs";
+import { dispose, pathEquals } from "../util";
 import {
+  appendBrowseFooterItems,
+  appendRangeFooterItems,
   copyCommitToClipboard,
   fetchMore,
   getCommitIcon,
@@ -33,6 +39,8 @@ import {
   transform,
   getCommitDescription
 } from "./common";
+import { IHistoryRange, matchesHistoryFilter } from "./historyFilter";
+import { HistoryFilterController } from "./historyFilterController";
 
 export class ItemLogProvider
   implements TreeDataProvider<ILogTreeItem>, Disposable
@@ -43,15 +51,71 @@ export class ItemLogProvider
     this._onDidChangeTreeData.event;
 
   private currentItem?: ICachedLog;
+  private currentSourceUri?: Uri;
+  private refreshGeneration = 0;
+  private treeView?: TreeView<ILogTreeItem>;
+  private _filterController?: HistoryFilterController;
   private _dispose: Disposable[] = [];
   private statusWaitCancellations?: Set<() => void>;
   private disposed = false;
+
+  private get filterController(): HistoryFilterController {
+    if (!this._filterController) {
+      this._filterController = new HistoryFilterController({
+        contextKey: "svn.itemlog.filtered",
+        searchTitle: "Search File History",
+        rangeTitle: "File History Range",
+        progressPrefix: "File History",
+        emptyTargetsMessage: "No active SVN file in File History.",
+        getTargets: () => (this.currentItem ? [this.currentItem] : []),
+        isDisposed: () => this.disposed,
+        onDidChange: () => this._onDidChangeTreeData.fire(undefined)
+      });
+      if (this.treeView) {
+        this._filterController.attachTreeView(this.treeView);
+      }
+    }
+    return this._filterController;
+  }
 
   constructor(private sourceControlManager: SourceControlManager) {
     registerResources(
       this._dispose,
       () => window.onDidChangeActiveTextEditor(this.editorChanged, this),
-      () => window.registerTreeDataProvider("itemlog", this),
+      () =>
+        this.sourceControlManager.onDidCloseRepository(repository => {
+          if (this.currentItem?.repo === repository) {
+            this.currentItem = undefined;
+            this.currentSourceUri = undefined;
+            this._filterController?.clearState(false);
+            this._filterController?.updateViewState();
+            this._onDidChangeTreeData.fire(undefined);
+          }
+        }),
+      () => {
+        const view = window.createTreeView("itemlog", {
+          treeDataProvider: this
+        });
+        this.treeView = view;
+        this.filterController.attachTreeView(view);
+        return view;
+      },
+      () =>
+        commands.registerCommand("svn.itemlog.filter", this.filterCmd, this),
+      () =>
+        commands.registerCommand(
+          "svn.itemlog.selectRange",
+          this.selectRangeCmd,
+          this
+        ),
+      () =>
+        commands.registerCommand("svn.itemlog.loadAll", this.loadAllCmd, this),
+      () =>
+        commands.registerCommand(
+          "svn.itemlog.clearFilter",
+          this.clearFilterCmd,
+          this
+        ),
       () =>
         commands.registerCommand(
           "svn.itemlog.copymsg",
@@ -87,9 +151,44 @@ export class ItemLogProvider
 
   public dispose() {
     this.disposed = true;
+    this._filterController?.dispose();
+    this._filterController = undefined;
+    this.treeView = undefined;
     this.statusWaitCancellations?.forEach(cancel => cancel());
     this.statusWaitCancellations?.clear();
     dispose(this._dispose);
+    this._onDidChangeTreeData?.dispose();
+  }
+
+  public async applyRangeFilter(
+    range: IHistoryRange,
+    options?: { readonly keyword?: string; readonly autoApplied?: boolean }
+  ): Promise<boolean> {
+    return this.filterController.applyRangeFilter(range, options);
+  }
+
+  public async applyKeywordFilter(keyword: string): Promise<void> {
+    return this.filterController.applyKeywordFilter(keyword);
+  }
+
+  public resetFilterAndRange(): void {
+    this.filterController.resetFilterAndRange();
+  }
+
+  public async filterCmd(): Promise<void> {
+    return this.filterController.promptFilter();
+  }
+
+  public async selectRangeCmd(): Promise<void> {
+    return this.filterController.promptRange();
+  }
+
+  public async loadAllCmd(): Promise<void> {
+    return this.filterController.loadAll();
+  }
+
+  public async clearFilterCmd(): Promise<void> {
+    return this.filterController.promptClear();
   }
 
   private isCurrentEditor(uri: Uri): boolean {
@@ -98,6 +197,47 @@ export class ItemLogProvider
       active?.scheme === "file" &&
       uri.scheme === "file" &&
       pathEquals(active.fsPath, uri.fsPath)
+    );
+  }
+
+  private resolveLocalUri(uri: Uri): Uri | undefined {
+    if (uri.scheme === "file") {
+      return uri;
+    }
+    return resolveHistoricalLocalUri(uri);
+  }
+
+  private resolveEditorLocalUri(te?: TextEditor): Uri | undefined {
+    if (te) {
+      return this.resolveLocalUri(te.document.uri);
+    }
+    const activeTab = window.tabGroups?.activeTabGroup?.activeTab;
+    if (!activeTab) {
+      return undefined;
+    }
+    const input = activeTab.input;
+    if (input instanceof TabInputText) {
+      return this.resolveLocalUri(input.uri);
+    }
+    if (input instanceof TabInputTextDiff) {
+      return (
+        this.resolveLocalUri(input.modified) ??
+        this.resolveLocalUri(input.original)
+      );
+    }
+    return undefined;
+  }
+
+  private isCurrentTarget(uri: Uri, generation: number): boolean {
+    if (this.refreshGeneration !== generation) {
+      return false;
+    }
+    if (this.isCurrentEditor(uri)) {
+      return true;
+    }
+    const activeLocal = this.resolveEditorLocalUri(window.activeTextEditor);
+    return (
+      activeLocal !== undefined && pathEquals(activeLocal.fsPath, uri.fsPath)
     );
   }
 
@@ -142,30 +282,76 @@ export class ItemLogProvider
   }
 
   public async openFileRemoteCmd(element: ILogTreeItem) {
+    if (!this.currentItem) {
+      return;
+    }
     const commit = element.data as ISvnLogEntry;
-    const item = unwrap(this.currentItem);
-    return openFileRemote(item.repo, item.svnTarget, commit.revision);
+    return openFileRemote(
+      this.currentItem.repo,
+      this.currentItem.svnTarget,
+      commit.revision
+    );
   }
 
   public async openDiffBaseCmd(element: ILogTreeItem) {
+    if (!this.currentItem) {
+      return;
+    }
     const commit = element.data as ISvnLogEntry;
-    const item = unwrap(this.currentItem);
-    return openDiff(item.repo, item.svnTarget, commit.revision, "BASE");
+    return openDiff(
+      this.currentItem.repo,
+      this.currentItem.svnTarget,
+      commit.revision,
+      "BASE"
+    );
   }
 
   public async openDiffCmd(element: ILogTreeItem) {
+    const item = this.currentItem;
+    if (!item) {
+      return;
+    }
     const commit = element.data as ISvnLogEntry;
-    const item = unwrap(this.currentItem);
-    const pos = item.entries.findIndex(e => e === commit);
-    if (pos === item.entries.length - 1) {
+    const activeRange = this._filterController?.filter.range;
+    const sourceEntries =
+      activeRange && item.rangeCache ? item.rangeCache.entries : item.entries;
+    const pos = sourceEntries.findIndex(e => e.revision === commit.revision);
+
+    let prevRev: string | undefined;
+    if (pos !== -1 && pos < sourceEntries.length - 1) {
+      prevRev = sourceEntries[pos + 1].revision;
+    } else if (activeRange) {
+      const revs = await item.repo.log(
+        commit.revision,
+        "1",
+        2,
+        item.svnTarget.toString(true),
+        { verbose: false }
+      );
+      if (revs.length === 2) {
+        prevRev = revs[1].revision;
+      }
+    }
+
+    if (!prevRev) {
       window.showWarningMessage("Cannot diff last commit");
       return;
     }
-    const prevRev = item.entries[pos + 1].revision;
     return openDiff(item.repo, item.svnTarget, prevRev, commit.revision);
   }
 
   public async editorChanged(te?: TextEditor) {
+    const targetUri = this.resolveEditorLocalUri(te);
+    if (
+      targetUri &&
+      this.currentItem &&
+      this.currentSourceUri &&
+      pathEquals(targetUri.fsPath, this.currentSourceUri.fsPath) &&
+      this.sourceControlManager.getRepository(targetUri) ===
+        this.currentItem.repo
+    ) {
+      return;
+    }
     return this.refresh(undefined, te);
   }
 
@@ -176,26 +362,38 @@ export class ItemLogProvider
   ) {
     // TODO maybe make autorefresh optionable?
     if (loadMore) {
-      await fetchMore(unwrap(this.currentItem));
+      if (!this.currentItem) {
+        return;
+      }
+      await fetchMore(this.currentItem, { verbose: false });
       this._onDidChangeTreeData.fire(element);
       return;
     }
+
+    const generation = (this.refreshGeneration ?? 0) + 1;
+    this.refreshGeneration = generation;
 
     if (te === undefined) {
       te = window.activeTextEditor;
     }
-    if (!te || te.document.uri.scheme !== "file") {
+    const uri = this.resolveEditorLocalUri(te);
+    if (!uri) {
       this.currentItem = undefined;
+      this.currentSourceUri = undefined;
+      this._filterController?.clearState(false);
+      this._filterController?.updateViewState();
       this._onDidChangeTreeData.fire(element);
       return;
     }
 
-    const uri = te.document.uri;
+    const previousTarget = this.currentItem?.svnTarget?.toString(true);
+    const previousFilter = this._filterController?.filter;
+    const previousAutoApplied = this._filterController?.rangeAutoApplied;
     const repo = this.sourceControlManager.getRepository(uri);
     if (repo !== null) {
       await repo.initialStatusSettled;
 
-      if (!this.isCurrentEditor(uri)) {
+      if (!this.isCurrentTarget(uri, generation)) {
         return;
       }
 
@@ -203,7 +401,7 @@ export class ItemLogProvider
         return;
       }
 
-      if (!this.isCurrentEditor(uri)) {
+      if (!this.isCurrentTarget(uri, generation)) {
         return;
       }
 
@@ -213,31 +411,53 @@ export class ItemLogProvider
 
       if (isUnversioned) {
         this.currentItem = undefined;
+        this.currentSourceUri = undefined;
+        this._filterController?.clearState(false);
       } else {
         try {
           const info = await repo.getInfo(uri.fsPath);
-          if (!this.isCurrentEditor(uri)) {
+          if (!this.isCurrentTarget(uri, generation)) {
             return;
           }
+          const nextTarget = Uri.parse(info.url);
+          const sameFile =
+            previousTarget !== undefined &&
+            previousTarget === nextTarget.toString(true);
+
           this.currentItem = {
             isComplete: false,
             entries: [],
             repo,
-            svnTarget: Uri.parse(info.url),
+            svnTarget: nextTarget,
             persisted: {
               commitFrom: "HEAD",
               baseRevision: parseInt(info.revision, 10)
             },
             order: 0
           };
+          this.currentSourceUri = uri;
+
+          if (sameFile && previousFilter?.range) {
+            await this.filterController.applyRangeFilter(previousFilter.range, {
+              keyword: previousFilter.keyword,
+              autoApplied: previousAutoApplied
+            });
+            return;
+          }
+          this._filterController?.clearState(false);
         } catch (_error) {
           // doesn't belong to this repo
           this.currentItem = undefined;
+          this.currentSourceUri = undefined;
+          this._filterController?.clearState(false);
         }
       }
     } else {
       this.currentItem = undefined;
+      this.currentSourceUri = undefined;
+      this._filterController?.clearState(false);
     }
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(element);
   }
 
@@ -281,26 +501,45 @@ export class ItemLogProvider
       };
       return [item];
     } else {
+      const filter = this._filterController?.filter;
+      if (filter?.range && this._filterController) {
+        const loaded = await this._filterController.ensureRangeEntries(
+          this.currentItem
+        );
+        if (!loaded) {
+          return [];
+        }
+        const matched = loaded.filter(entry =>
+          matchesHistoryFilter(entry, filter)
+        );
+        const result = transform(matched, LogTreeItemKind.Commit);
+        insertBaseMarker(this.currentItem, matched, result);
+        appendRangeFooterItems(
+          result,
+          filter.range.label,
+          matched.length,
+          "svn.itemlog.selectRange"
+        );
+        return result;
+      }
+
       const entries = this.currentItem.entries;
       if (entries.length === 0) {
-        await fetchMore(this.currentItem);
+        await fetchMore(this.currentItem, { verbose: false });
       }
       const result = transform(entries, LogTreeItemKind.Commit);
       insertBaseMarker(this.currentItem, entries, result);
       if (!this.currentItem.isComplete) {
-        const ti = new TreeItem(`Load another ${getLimit()} revisions`);
-        const ltItem: ILogTreeItem = {
-          kind: LogTreeItemKind.TItem,
-          data: ti
-        };
-        ti.tooltip = "Paging size may be adjusted using log.length setting";
-        ti.command = {
-          command: "svn.itemlog.refresh",
-          arguments: [element, undefined, true],
-          title: "refresh element"
-        };
-        ti.iconPath = new ThemeIcon("unfold");
-        result.push(ltItem);
+        appendBrowseFooterItems(
+          result,
+          getLimit(),
+          [element, undefined, true],
+          {
+            refresh: "svn.itemlog.refresh",
+            selectRange: "svn.itemlog.selectRange",
+            loadAll: "svn.itemlog.loadAll"
+          }
+        );
       }
       return result;
     }

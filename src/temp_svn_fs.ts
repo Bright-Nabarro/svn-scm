@@ -15,6 +15,8 @@ import {
 import * as path from "path";
 import * as crypto from "crypto";
 import { configuration } from "./helpers/configuration";
+import { SvnUriAction } from "./common/types";
+import { fromSvnUri } from "./uri";
 import * as iconv from "@vscode/iconv-lite-umd";
 
 export class File implements FileStat {
@@ -350,3 +352,21 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
 }
 
 export const tempSvnFs = new TempSvnFs();
+
+export function resolveHistoricalLocalUri(uri: Uri): Uri | undefined {
+  if (uri.scheme === "svn") {
+    try {
+      const params = fromSvnUri(uri);
+      if (params.action !== SvnUriAction.SHOW) {
+        return undefined;
+      }
+      return params.fsPath ? Uri.file(params.fsPath) : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+  if (uri.scheme === "tempsvnfs") {
+    return tempSvnFs.getRevisionMetadata(uri)?.localUri;
+  }
+  return undefined;
+}

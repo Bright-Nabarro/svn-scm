@@ -12,26 +12,10 @@ import {
 import { exists, stat } from "../fs";
 import { mapHistoricalLineToCurrent } from "../helpers/lineMapping";
 import { Resource } from "../resource";
-import { tempSvnFs } from "../temp_svn_fs";
+import { resolveHistoricalLocalUri } from "../temp_svn_fs";
 import IncomingChangeNode from "../treeView/nodes/incomingChangeNode";
-import { fromSvnUri } from "../uri";
 import { pathEquals } from "../util";
 import { Command } from "./command";
-
-function resolveHistoricalLocalUri(uri: Uri): Uri | undefined {
-  if (uri.scheme === "svn") {
-    try {
-      const fsPath = fromSvnUri(uri).fsPath;
-      return fsPath ? Uri.file(fsPath) : undefined;
-    } catch {
-      return undefined;
-    }
-  }
-  if (uri.scheme === "tempsvnfs") {
-    return tempSvnFs.getRevisionMetadata(uri)?.localUri;
-  }
-  return undefined;
-}
 
 function resolveMappedSelection(
   activeTextEditor: TextEditor | undefined,

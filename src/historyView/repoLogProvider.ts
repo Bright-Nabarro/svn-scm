@@ -6,7 +6,6 @@ import {
   Event,
   EventEmitter,
   InputBox,
-  ProgressLocation,
   ThemeIcon,
   TreeDataProvider,
   TreeItem,
@@ -25,15 +24,14 @@ import { exists } from "../fs";
 import { SourceControlManager } from "../source_control_manager";
 import { IRemoteRepository } from "../remoteRepository";
 import { Repository } from "../repository";
-import { getDisplayErrorMessage } from "../svnError";
-import { SvnCancellationError } from "../svnProcess";
 import { unwrap } from "../util";
 import {
+  appendBrowseFooterItems,
+  appendRangeFooterItems,
   checkIfFile,
   copyCommitToClipboard,
   ensureCommitPaths,
   fetchMore,
-  fetchRangeEntries,
   getCommitIcon,
   getCommitLabel,
   getCommitToolTip,
@@ -49,21 +47,8 @@ import {
   transform,
   getCommitDescription
 } from "./common";
-import {
-  createAllHistoryRange,
-  createDefaultSearchRange,
-  formatHistoryFilterDescription,
-  formatHistoryFilterMessage,
-  IHistoryFilter,
-  IHistoryRange,
-  isHistoryFilterActive,
-  matchesHistoryFilter
-} from "./historyFilter";
-import {
-  promptClearHistoryFilter,
-  promptHistoryKeyword,
-  promptHistoryRange
-} from "./historyFilterUI";
+import { IHistoryRange, matchesHistoryFilter } from "./historyFilter";
+import { HistoryFilterController } from "./historyFilterController";
 
 function getActionIcon(action: string) {
   let name: string | undefined;
@@ -99,10 +84,28 @@ export class RepoLogProvider
   private _dispose: Disposable[] = [];
   private readonly inputBoxes = new Set<InputBox>();
   private treeView?: TreeView<ILogTreeItem>;
-  private filter: IHistoryFilter = {};
-  private rangeAutoApplied = false;
-  private activeRangeLoad?: AbortController;
+  private _filterController?: HistoryFilterController;
   private disposed = false;
+
+  private get filterController(): HistoryFilterController {
+    if (!this._filterController) {
+      this._filterController = new HistoryFilterController({
+        contextKey: "svn.repolog.filtered",
+        searchTitle: "Search SVN History",
+        rangeTitle: "SVN History Range",
+        progressPrefix: "SVN History",
+        emptyTargetsMessage: "No repositories available in SVN History.",
+        getTargets: () => Array.from(this.logCache.values()),
+        isDisposed: () => this.disposed,
+        onDidChange: () => this._onDidChangeTreeData.fire(undefined),
+        onAfterApply: () => this.revealSingleRepository()
+      });
+      if (this.treeView) {
+        this._filterController.attachTreeView(this.treeView);
+      }
+    }
+    return this._filterController;
+  }
 
   private isSingleAutoRepository(): boolean {
     if (this.logCache.size !== 1) {
@@ -135,6 +138,7 @@ export class RepoLogProvider
           showCollapseAll: true
         });
         this.treeView = view;
+        this.filterController.attachTreeView(view);
         return view;
       },
       () =>
@@ -193,6 +197,7 @@ export class RepoLogProvider
       () =>
         this.sourceControlManager.onDidOpenRepository(repository => {
           this.cacheRepository(repository, undefined, true);
+          this._filterController?.updateViewState();
           this._onDidChangeTreeData.fire(undefined);
         }),
       () =>
@@ -213,12 +218,9 @@ export class RepoLogProvider
       return;
     }
     this.disposed = true;
-    this.activeRangeLoad?.abort();
-    this.activeRangeLoad = undefined;
-    if (this.treeView) {
-      void commands.executeCommand("setContext", "svn.repolog.filtered", false);
-      this.treeView = undefined;
-    }
+    this._filterController?.dispose();
+    this._filterController = undefined;
+    this.treeView = undefined;
     const resources = [
       { dispose: () => this._onDidChangeTreeData.dispose() },
       { dispose: () => this.logCache.clear() },
@@ -228,37 +230,6 @@ export class RepoLogProvider
     this.inputBoxes.clear();
     this._dispose = [];
     disposeResources(resources);
-  }
-
-  private updateViewState(): void {
-    const active = isHistoryFilterActive(this.filter);
-    if (this.treeView) {
-      let stats: { matched: number; loaded: number } | undefined;
-      if (this.filter?.range) {
-        let loaded = 0;
-        let matched = 0;
-        for (const cached of this.logCache.values()) {
-          const entries = cached.rangeCache?.entries ?? [];
-          loaded += entries.length;
-          for (const entry of entries) {
-            if (matchesHistoryFilter(entry, this.filter)) {
-              matched += 1;
-            }
-          }
-        }
-        stats = { matched, loaded };
-      }
-      this.treeView.message = formatHistoryFilterMessage(this.filter, stats);
-      this.treeView.description = formatHistoryFilterDescription(
-        this.filter,
-        stats
-      );
-      void commands.executeCommand(
-        "setContext",
-        "svn.repolog.filtered",
-        active
-      );
-    }
   }
 
   private async revealSingleRepository(): Promise<void> {
@@ -289,216 +260,31 @@ export class RepoLogProvider
     range: IHistoryRange,
     options?: { readonly keyword?: string; readonly autoApplied?: boolean }
   ): Promise<boolean> {
-    if (this.disposed || this.logCache.size === 0) {
-      return false;
-    }
-
-    this.activeRangeLoad?.abort();
-    const controller = new AbortController();
-    this.activeRangeLoad = controller;
-
-    const loadedMap = new Map<ICachedLog, ISvnLogEntry[]>();
-    let cancelled = false;
-
-    try {
-      await window.withProgress(
-        {
-          location: ProgressLocation.Notification,
-          title: `Loading SVN History (${range.label})`,
-          cancellable: true
-        },
-        async (_progress, token) => {
-          const cancelListener = token.onCancellationRequested(() =>
-            controller.abort()
-          );
-          if (token.isCancellationRequested) {
-            controller.abort();
-          }
-          try {
-            for (const cached of this.logCache.values()) {
-              if (controller.signal.aborted || this.disposed) {
-                cancelled = true;
-                return;
-              }
-              const entries = await fetchRangeEntries(cached, range, {
-                signal: controller.signal,
-                verbose: false
-              });
-              if (controller.signal.aborted || this.disposed) {
-                cancelled = true;
-                return;
-              }
-              loadedMap.set(cached, entries);
-            }
-          } finally {
-            cancelListener.dispose();
-          }
-        }
-      );
-    } catch (error) {
-      if (error instanceof SvnCancellationError || controller.signal.aborted) {
-        cancelled = true;
-      } else if (!this.disposed) {
-        window.showErrorMessage(
-          `Failed to load SVN history: ${getDisplayErrorMessage(error)}`
-        );
-        return false;
-      }
-    } finally {
-      if (this.activeRangeLoad === controller) {
-        this.activeRangeLoad = undefined;
-      }
-    }
-
-    if (cancelled || this.disposed) {
-      return false;
-    }
-
-    for (const [cached, entries] of loadedMap) {
-      cached.rangeCache = { range, entries };
-    }
-
-    const nextKeyword =
-      options && "keyword" in options ? options.keyword : this.filter?.keyword;
-    this.filter = {
-      keyword: nextKeyword || undefined,
-      range
-    };
-    this.rangeAutoApplied = options?.autoApplied ?? false;
-    this.updateViewState();
-    this._onDidChangeTreeData.fire(undefined);
-    await this.revealSingleRepository();
-    return true;
+    return this.filterController.applyRangeFilter(range, options);
   }
 
   public async applyKeywordFilter(keyword: string): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
-    const trimmed = keyword.trim();
-    if (!trimmed) {
-      if (this.rangeAutoApplied) {
-        this.resetFilterAndRange();
-      } else {
-        this.filter = { range: this.filter?.range };
-        this.updateViewState();
-        this._onDidChangeTreeData.fire(undefined);
-      }
-      return;
-    }
-
-    if (!this.filter?.range) {
-      const defaultRange = createDefaultSearchRange();
-      await this.applyRangeFilter(defaultRange, {
-        keyword: trimmed,
-        autoApplied: true
-      });
-      return;
-    }
-
-    this.filter = {
-      ...this.filter,
-      keyword: trimmed
-    };
-    this.updateViewState();
-    this._onDidChangeTreeData.fire(undefined);
-    await this.revealSingleRepository();
+    return this.filterController.applyKeywordFilter(keyword);
   }
 
   public resetFilterAndRange(): void {
-    this.activeRangeLoad?.abort();
-    this.activeRangeLoad = undefined;
-    this.filter = {};
-    this.rangeAutoApplied = false;
-    for (const cached of this.logCache.values()) {
-      cached.rangeCache = undefined;
-    }
-    this.updateViewState();
-    this._onDidChangeTreeData.fire(undefined);
+    this.filterController.resetFilterAndRange();
   }
 
   public async filterCmd(): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
-    if (this.logCache.size === 0) {
-      window.showInformationMessage(
-        "No repositories available in SVN History."
-      );
-      return;
-    }
-
-    let loadedCount = 0;
-    if (this.filter?.range) {
-      for (const cached of this.logCache.values()) {
-        loadedCount += cached.rangeCache?.entries.length ?? 0;
-      }
-    }
-
-    const keyword = await promptHistoryKeyword({
-      currentKeyword: this.filter?.keyword,
-      rangeLabel: this.filter?.range?.label,
-      loadedCount
-    });
-    if (keyword === undefined) {
-      return;
-    }
-    await this.applyKeywordFilter(keyword);
+    return this.filterController.promptFilter();
   }
 
   public async selectRangeCmd(): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
-    if (this.logCache.size === 0) {
-      window.showInformationMessage(
-        "No repositories available in SVN History."
-      );
-      return;
-    }
-
-    const selection = await promptHistoryRange({
-      currentRange: this.filter?.range,
-      title: "SVN History Range"
-    });
-    if (!selection) {
-      return;
-    }
-    if (selection.action === "reset") {
-      this.resetFilterAndRange();
-      return;
-    }
-    await this.applyRangeFilter(selection.range, { autoApplied: false });
+    return this.filterController.promptRange();
   }
 
   public async loadAllCmd(): Promise<void> {
-    if (this.disposed || this.logCache.size === 0) {
-      return;
-    }
-    await this.applyRangeFilter(createAllHistoryRange(), {
-      autoApplied: false
-    });
+    return this.filterController.loadAll();
   }
 
   public async clearFilterCmd(): Promise<void> {
-    if (this.disposed) {
-      return;
-    }
-    const choice = await promptClearHistoryFilter(this.filter ?? {});
-    if (!choice) {
-      return;
-    }
-    if (choice === "keyword") {
-      if (this.rangeAutoApplied) {
-        this.resetFilterAndRange();
-      } else {
-        this.filter = { range: this.filter?.range };
-        this.updateViewState();
-        this._onDidChangeTreeData.fire(undefined);
-      }
-      return;
-    }
-    this.resetFilterAndRange();
+    return this.filterController.promptClear();
   }
 
   private createInputBox(): InputBox {
@@ -601,6 +387,7 @@ export class RepoLogProvider
       return;
     }
     this.logCache.set(repoName, item);
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(undefined);
   }
 
@@ -698,10 +485,11 @@ export class RepoLogProvider
         const cached = this.getCached(undefined);
         await fetchMore(cached);
       }
-      this.updateViewState();
+      this._filterController?.updateViewState();
       this._onDidChangeTreeData.fire(undefined);
       return;
     }
+    const activeRange = this._filterController?.filter.range;
     if (element === undefined) {
       for (const [k, v] of this.logCache) {
         // Remove auto-added repositories
@@ -714,15 +502,15 @@ export class RepoLogProvider
       for (const repo of this.sourceControlManager.repositories) {
         this.cacheRepository(repo);
       }
-      if (this.filter?.range) {
-        await this.applyRangeFilter(this.filter.range, {
-          autoApplied: this.rangeAutoApplied
+      if (activeRange && this._filterController) {
+        await this._filterController.applyRangeFilter(activeRange, {
+          autoApplied: this._filterController.rangeAutoApplied
         });
         return;
       }
     } else if (element.kind === LogTreeItemKind.Repo) {
       const cached = this.getCached(element);
-      if (this.filter?.range && !fetchMoreClick) {
+      if (activeRange && !fetchMoreClick) {
         cached.rangeCache = undefined;
       } else if (fetchMoreClick) {
         await fetchMore(cached);
@@ -731,7 +519,7 @@ export class RepoLogProvider
         cached.isComplete = false;
       }
     }
-    this.updateViewState();
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(element);
   }
 
@@ -744,6 +532,7 @@ export class RepoLogProvider
       }
     }
     this.cacheRepository(repository, previous);
+    this._filterController?.updateViewState();
     this._onDidChangeTreeData.fire(undefined);
   }
 
@@ -769,6 +558,7 @@ export class RepoLogProvider
       }
     }
     if (changed) {
+      this._filterController?.updateViewState();
       this._onDidChangeTreeData.fire(undefined);
     }
   }
@@ -809,7 +599,7 @@ export class RepoLogProvider
       const cached = this.getCached(element);
       ti = new TreeItem(
         svnTarget.toString(),
-        isHistoryFilterActive(this.filter)
+        this._filterController?.isActive
           ? TreeItemCollapsibleState.Expanded
           : TreeItemCollapsibleState.Collapsed
       );
@@ -866,45 +656,24 @@ export class RepoLogProvider
     parent?: ILogTreeItem
   ): Promise<ILogTreeItem[]> {
     const limit = getLimit();
-    if (this.filter?.range) {
-      if (!cached.rangeCache) {
-        const entries = await fetchRangeEntries(cached, this.filter.range, {
-          verbose: false
-        });
-        cached.rangeCache = { range: this.filter.range, entries };
-        this.updateViewState();
+    const filter = this._filterController?.filter;
+    if (filter?.range && this._filterController) {
+      const loaded = await this._filterController.ensureRangeEntries(cached);
+      if (!loaded) {
+        return [];
       }
-      const matched = cached.rangeCache.entries.filter(entry =>
-        matchesHistoryFilter(entry, this.filter)
+      const matched = loaded.filter(entry =>
+        matchesHistoryFilter(entry, filter)
       );
       const result = transform(matched, LogTreeItemKind.Commit, parent);
       insertBaseMarker(cached, matched, result);
-      if (matched.length === 0) {
-        const emptyItem = new TreeItem(
-          `No matching commits in ${this.filter.range.label}`
-        );
-        emptyItem.iconPath = new ThemeIcon("info");
-        result.push({
-          kind: LogTreeItemKind.TItem,
-          data: emptyItem,
-          parent
-        });
-      }
-      const changeRangeItem = new TreeItem(
-        `Change / Expand Range (${this.filter.range.label})...`
-      );
-      changeRangeItem.tooltip =
-        "Choose a wider date/revision range or load all history";
-      changeRangeItem.command = {
-        command: "svn.repolog.selectRange",
-        title: "Select history range"
-      };
-      changeRangeItem.iconPath = new ThemeIcon("calendar");
-      result.push({
-        kind: LogTreeItemKind.TItem,
-        data: changeRangeItem,
+      appendRangeFooterItems(
+        result,
+        filter.range.label,
+        matched.length,
+        "svn.repolog.selectRange",
         parent
-      });
+      );
       return result;
     }
 
@@ -915,43 +684,17 @@ export class RepoLogProvider
     const result = transform(logentries, LogTreeItemKind.Commit, parent);
     insertBaseMarker(cached, logentries, result);
     if (!cached.isComplete) {
-      const ti = new TreeItem(`Load another ${limit} revisions`);
-      ti.tooltip = "Paging size may be adjusted using log.length setting";
-      ti.command = {
-        command: "svn.repolog.refresh",
-        arguments: [parent, true],
-        title: "refresh element"
-      };
-      ti.iconPath = new ThemeIcon("unfold");
-      result.push({ kind: LogTreeItemKind.TItem, data: ti, parent });
-
-      const rangeItem = new TreeItem("Load by Date / Revision Range...");
-      rangeItem.tooltip =
-        "Load commits within a closed date or revision interval";
-      rangeItem.command = {
-        command: "svn.repolog.selectRange",
-        title: "Select history range"
-      };
-      rangeItem.iconPath = new ThemeIcon("calendar");
-      result.push({
-        kind: LogTreeItemKind.TItem,
-        data: rangeItem,
+      appendBrowseFooterItems(
+        result,
+        limit,
+        [parent, true],
+        {
+          refresh: "svn.repolog.refresh",
+          selectRange: "svn.repolog.selectRange",
+          loadAll: "svn.repolog.loadAll"
+        },
         parent
-      });
-
-      const loadAllItem = new TreeItem("Load All History");
-      loadAllItem.tooltip =
-        "Load all commits down to r1 (can be cancelled at any time)";
-      loadAllItem.command = {
-        command: "svn.repolog.loadAll",
-        title: "Load all history"
-      };
-      loadAllItem.iconPath = new ThemeIcon("cloud-download");
-      result.push({
-        kind: LogTreeItemKind.TItem,
-        data: loadAllItem,
-        parent
-      });
+      );
     }
     return result;
   }

@@ -244,6 +244,73 @@ export function transform(
   });
 }
 
+export function appendRangeFooterItems(
+  result: ILogTreeItem[],
+  rangeLabel: string,
+  matchedCount: number,
+  selectRangeCommand: string,
+  parent?: ILogTreeItem
+): void {
+  if (matchedCount === 0) {
+    const emptyItem = new TreeItem(`No matching commits in ${rangeLabel}`);
+    emptyItem.iconPath = new ThemeIcon("info");
+    result.push({ kind: LogTreeItemKind.TItem, data: emptyItem, parent });
+  }
+
+  const changeRangeItem = new TreeItem(
+    `Change / Expand Range (${rangeLabel})...`
+  );
+  changeRangeItem.tooltip =
+    "Choose a wider date/revision range or load all history";
+  changeRangeItem.command = {
+    command: selectRangeCommand,
+    title: "Select history range"
+  };
+  changeRangeItem.iconPath = new ThemeIcon("calendar");
+  result.push({ kind: LogTreeItemKind.TItem, data: changeRangeItem, parent });
+}
+
+export function appendBrowseFooterItems(
+  result: ILogTreeItem[],
+  limit: number,
+  refreshArgs: unknown[],
+  commandIds: {
+    readonly refresh: string;
+    readonly selectRange: string;
+    readonly loadAll: string;
+  },
+  parent?: ILogTreeItem
+): void {
+  const loadMoreItem = new TreeItem(`Load another ${limit} revisions`);
+  loadMoreItem.tooltip = "Paging size may be adjusted using log.length setting";
+  loadMoreItem.command = {
+    command: commandIds.refresh,
+    arguments: refreshArgs,
+    title: "refresh element"
+  };
+  loadMoreItem.iconPath = new ThemeIcon("unfold");
+  result.push({ kind: LogTreeItemKind.TItem, data: loadMoreItem, parent });
+
+  const rangeItem = new TreeItem("Load by Date / Revision Range...");
+  rangeItem.tooltip = "Load commits within a closed date or revision interval";
+  rangeItem.command = {
+    command: commandIds.selectRange,
+    title: "Select history range"
+  };
+  rangeItem.iconPath = new ThemeIcon("calendar");
+  result.push({ kind: LogTreeItemKind.TItem, data: rangeItem, parent });
+
+  const loadAllItem = new TreeItem("Load All History");
+  loadAllItem.tooltip =
+    "Load all commits down to r1 (can be cancelled at any time)";
+  loadAllItem.command = {
+    command: commandIds.loadAll,
+    title: "Load all history"
+  };
+  loadAllItem.iconPath = new ThemeIcon("cloud-download");
+  result.push({ kind: LogTreeItemKind.TItem, data: loadAllItem, parent });
+}
+
 export function getIconObject(iconName: string): { light: Uri; dark: Uri } {
   // XXX Maybe use full path to extension?
   // Path needs to be relative from out/
@@ -342,7 +409,10 @@ export function getLimit(): number {
 }
 
 /// @note: cached.svnTarget should be valid
-export async function fetchMore(cached: ICachedLog) {
+export async function fetchMore(
+  cached: ICachedLog,
+  options?: { readonly verbose?: boolean }
+) {
   let rfrom = cached.persisted.commitFrom;
   const entries = cached.entries;
   if (entries.length) {
@@ -350,13 +420,17 @@ export async function fetchMore(cached: ICachedLog) {
     rfrom = (Number.parseInt(rfrom, 10) - 1).toString();
   }
   const limit = getLimit();
+  const verbose = options?.verbose ?? true;
   const moreCommits = await cached.repo.log(
     rfrom,
     "1",
     limit,
-    cached.svnTarget.toString(true)
+    cached.svnTarget.toString(true),
+    { verbose }
   );
-  markCommitPathsLoaded(moreCommits);
+  if (verbose) {
+    markCommitPathsLoaded(moreCommits);
+  }
   if (!needFetch(entries, moreCommits, limit)) {
     cached.isComplete = true;
   }
