@@ -2,115 +2,67 @@
 
 > Independent maintained fork of [AntonM030481/svn-scm](https://github.com/AntonM030481/svn-scm)
 > and [JohnstonCode/svn-scm](https://github.com/JohnstonCode/svn-scm).
-> SVN for VSCode is not affiliated with or endorsed by the original publishers.
+> Not affiliated with or endorsed by the original publishers.
 
-Modern Subversion integration for everyday development in VS Code, including
-large working copies and multi-root workspaces.
+Modern Subversion integration for VS Code with GitLens-style SVN Blame,
+large working-copy support, and everyday SCM workflows.
 
 ![CI](https://github.com/Bright-Nabarro/svn-scm/actions/workflows/main.yml/badge.svg)
 
-## Highlights
-
-- Git-like file and folder staging with **Stage**, **Unstage**, **Commit
-  Staged**, and their all-files variants.
-- One Source Control provider for opened folders that belong to the same
-  physical SVN working copy.
-- Three-way text-conflict resolution in VS Code's Merge Editor, with a normal
-  editor fallback when the merge editor is unavailable.
-- Fast incremental status refresh backed by authoritative SVN reconciliation.
-- Repository, file, and branch history, including cancellable text-log search.
-- Incoming-change inspection, selective update, changelists, externals, and
-  nested working-copy support.
-- Per-line SVN blame with an inline current-line annotation, author-colored
-  gutter bars, and a toggleable left-side file blame column.
-- Quick diffs, gutter decorations, status bar actions, patches, branching,
-  switching, cleanup, revert, and commit workflows.
-
-## Requirements
-
-The extension uses your local [SVN command-line client](https://subversion.apache.org)
-and supports SVN 1.6 or newer.
-
-On Windows, TortoiseSVN users must install **Command Line Tools** and make
-`C:\Program Files\TortoiseSVN\bin` available in `PATH`.
-
-## Installation
-
-The distinct Marketplace identity for this maintained fork is
-`lin17.svn-for-vscode`. When Marketplace installation is
-unavailable, install the latest GitHub Release manually.
-
-For manual or offline installation, see
-[Installing from a VSIX](docs/install.md).
-
-Disable another SVN SCM extension if it registers the same working copies, to
-avoid duplicate Source Control providers.
-
-## Everyday workflows
-
-### Checkout
-
-Run **SVN: Checkout** from the Command Palette (`Ctrl+Shift+P`), enter the
-repository URL, and choose the parent directory for the new working copy.
-
-### Stage and commit
-
-The Source Control view separates **Changes** from **Staged Changes**. Stage
-individual files or folders, use **Stage All Changes**, and commit the selected
-set with **Commit Staged**. Only files in **Staged Changes** are committed.
-
-When multiple opened workspace folders belong to one physical working copy,
-their visible changes are combined in one Source Control provider and staged
-paths can be committed together.
-
-### Resolve conflicts
-
-Select a text-conflicted file in Source Control to open VS Code's three-way
-Merge Editor. The file remains conflicted in SVN until the result is saved
-without conflict markers and explicitly or automatically marked resolved.
-
-Tree, property, or incomplete text conflicts open in the normal editor and
-retain the explicit SVN resolution commands.
-
-### Inspect history and incoming changes
-
-Repository history is available as **SVN History** directly in the standard
-Source Control view. **File History** and **Branch Changes** are available in
-the Subversion activity area and related context-menu workflows. Text-log search
-streams results into a document and can be cancelled from its progress
-notification or by closing that document.
-
-Remote status checks may contact the server and run only when requested or when
-remote polling is enabled. Incoming changes can be inspected and updated from
-the repository tree.
-
-### View blame
-
-Open a saved, versioned file and click **SVN: Toggle File Blame** in the editor
-title bar (or run **SVN: Show Blame**) to view per-line author/revision labels,
-adjacency-colored author gutter bars, and the active-line inline annotation
-(`author · date · revision`).
-
-Use **SVN: Toggle File Blame Column**, or right-click the line-number/gutter
-area, to hide or restore only the left column while keeping the author gutter
-and active-line annotation. Author shortening, column width, line compaction,
-color palette/opacity, inline display, and whitespace handling are configurable
-under `svn.blame.*`. See [SVN blame](docs/blame.md) for details.
+## Featured: SVN Blame & File Blame
 
 ![SVN File Blame](images/docs/blame.png)
 
-### Work with large working copies
+Open any saved, versioned file and click **SVN: Toggle File Blame** in the
+editor title bar (or run **SVN: Show Blame**):
 
-On startup, the extension can restore the previous changes list while SVN
-validates the working copy in the background. Small known edits are checked
-early, while a full status scan remains the correctness fallback. Normal file
-events and local SVN operations use targeted refreshes when safe.
+- **Per-line File Blame column & author gutter**: every attributed line shows
+  its author and revision alongside an adjacency-colored 2px author gutter bar
+  and matching tinted row background. Right-click the line-number/gutter area
+  (or run **SVN: Toggle File Blame Column**) to hide or restore only the column.
+- **Active-line inline blame & hover panel**: displays
+  `author · date · revision` at the end of the active line; hovering loads the
+  full commit message via `svn log -r` with quick **Copy Revision** and
+  **Open Full Log** actions (UTF-8 XML-backed, no Windows locale garbling).
+- **Smooth loading**: interactive File Blame shows a cancellable progress
+  notification and ignores duplicate clicks while `svn blame` is running.
+- **Configurable display**: customize author shortening (`authorSeparator`),
+  column width (`columnWidth`), consecutive-line compaction
+  (`compactConsecutiveLines`), custom color palette & synced opacity
+  (`authorPalette`, `authorBackgroundOpacity`), inline toggle (`inline`), and
+  whitespace handling (`ignoreWhitespace`). See [SVN blame](docs/blame.md).
+
+## Requirements & Installation
+
+- Requires a local [SVN command-line client](https://subversion.apache.org)
+  (1.6+). On Windows with TortoiseSVN, install **Command Line Tools** and add
+  `svn.exe` to `PATH`.
+- Marketplace ID: `lin17.svn-for-vscode` (or install a VSIX from
+  [GitHub Releases](https://github.com/Bright-Nabarro/svn-scm/releases/latest);
+  see [Installing from a VSIX](docs/install.md)). Disable other SVN SCM
+  extensions to avoid duplicate Source Control providers.
+
+## Core SVN Workflows
+
+Inherited and maintained capabilities from the upstream codebase:
+
+- **Stage & commit**: separate **Changes** and **Staged Changes** groups with
+  **Stage**, **Unstage**, and **Commit Staged**; opened workspace folders
+  sharing one physical working copy combine into a single SCM provider.
+- **History & incoming changes**: **SVN History** in the Source Control view,
+  **File History** and **Branch Changes** in the Subversion activity bar,
+  cancellable text-log search, and on-demand or polled remote incoming changes.
+- **Conflicts & diffs**: three-way Merge Editor for text conflicts (with normal
+  editor fallback), quick diffs, patches, revert, cleanup, checkout, and
+  branching/switching.
+- **Large working copies**: startup status snapshot, targeted incremental
+  refreshes with full-status fallback, changelists, externals, and nested
+  working copies.
 
 ## Settings
 
 Change settings in the VS Code Settings UI or in `settings.json`. See
-[settings behavior and application timing](docs/settings.md) for interactions,
-validation, and settings that require a refresh or reload.
+[settings behavior and application timing](docs/settings.md) for details.
 
 <!--begin-settings-->
 | Config | Description | Default |
@@ -169,31 +121,14 @@ validation, and settings that require a refresh or reload.
 | `svn.blame.ignoreWhitespace` | Whitespace handling passed to svn blame Allowed values: `"all"`, `"eol"`, `"none"`. | `"all"` |
 <!--end-settings-->
 
-## Limitations
+## Contributing & Project History
 
-- The extension requires an existing local SVN installation; it does not bundle
-  an SVN client.
-- GitHub-installed VSIX files do not update automatically through Marketplace.
-
-## Feedback and contributing
-
-- Report bugs, suggestions, and documentation requests in
-  [Issues](https://github.com/Bright-Nabarro/svn-scm/issues).
-- Contributions are welcome through
-  [pull requests](https://github.com/Bright-Nabarro/svn-scm/pulls).
-- See the [maintainer documentation](docs/README.md) for architecture,
-  development, testing, and release details.
-
-## Project history
-
-SVN for VSCode is an independent maintained fork of
-[AntonM030481/svn-scm](https://github.com/AntonM030481/svn-scm) and
-[JohnstonCode/svn-scm](https://github.com/JohnstonCode/svn-scm), with its own
-Marketplace identity and branding. It is not affiliated with or endorsed by the
-original publishers. See the
-[original contributors](https://github.com/JohnstonCode/svn-scm/graphs/contributors).
-
-The existing `svn.*` command and configuration namespace is intentionally kept
-for compatibility with current users and settings. Prebuilt VSIX packages remain
-available from
-[GitHub Releases](https://github.com/Bright-Nabarro/svn-scm/releases/latest).
+- Issues & PRs: [GitHub Issues](https://github.com/Bright-Nabarro/svn-scm/issues)
+  / [Pull Requests](https://github.com/Bright-Nabarro/svn-scm/pulls) ·
+  [Maintainer docs](docs/README.md)
+- Maintained fork of [AntonM030481/svn-scm](https://github.com/AntonM030481/svn-scm)
+  and [JohnstonCode/svn-scm](https://github.com/JohnstonCode/svn-scm)
+  ([original contributors](https://github.com/JohnstonCode/svn-scm/graphs/contributors)).
+  The `svn.*` command and configuration namespace is kept for compatibility.
+  Requires a local SVN client; manually installed VSIXs do not auto-update via
+  Marketplace.
