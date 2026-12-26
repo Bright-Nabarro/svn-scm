@@ -1,9 +1,15 @@
 import * as assert from "assert";
 import {
+  CancellationToken,
+  CancellationTokenSource,
   commands,
   Disposable,
   EventEmitter,
   extensions,
+  Hover,
+  HoverProvider,
+  languages,
+  MarkdownString,
   Position,
   ProgressLocation,
   Range,
@@ -17,6 +23,7 @@ import { BLAME_AUTHOR_PALETTE } from "../blameAuthorColors";
 import {
   activeBlameHoverMarkdown,
   BlameDecorations,
+  blameHoverMarkdown,
   FILE_BLAME_AUTHOR_BAR_WIDTH_PX,
   fileBlameHoverMarkdown
 } from "../blameDecorations";
@@ -1010,6 +1017,196 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("uses viewport mode for large files with few unique revisions", () => {
+    const lineCount = 15001;
+    const lines: SvnBlameLine[] = Array.from({ length: lineCount }, (_, i) => ({
+      line: i + 1,
+      revision: String((i % 50) + 1),
+      author: i % 2 === 0 ? "alice" : "bob"
+    }));
+    const session = new BlameSession({} as Repository, lines, true, false);
+    const { editor: target, calls } = recordingEditor(
+      "/blame/large-low-rev.txt",
+      [],
+      lineCount
+    );
+    (target as any).visibleRanges = [new Range(5000, 0, 5049, 1)];
+
+    try {
+      assert.strictEqual(session.uniqueRevisionCount, 50);
+      session.renderFileBlame(target);
+
+      const columnLines = calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => item.range!.start.line);
+      assert.strictEqual(columnLines.length, 1050);
+      assert.strictEqual(Math.min(...columnLines), 4500);
+      assert.strictEqual(Math.max(...columnLines), 5549);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("renders only bounded slices for folded disjoint visible ranges", () => {
+    const lineCount = 10051;
+    const lines: SvnBlameLine[] = Array.from({ length: lineCount }, (_, i) => ({
+      line: i + 1,
+      revision: "1",
+      author: i % 2 === 0 ? "alice" : "bob"
+    }));
+    const foldedRanges: Range[] = [new Range(0, 0, 0, 1)];
+    for (let start = 499; start <= 9999; start += 500) {
+      foldedRanges.push(new Range(start, 0, start + 1, 1));
+    }
+    assert.strictEqual(foldedRanges.length, 21);
+
+    const session = new BlameSession({} as Repository, lines, true, false);
+    const { editor: target, calls } = recordingEditor(
+      "/blame/folded-large.txt",
+      [],
+      lineCount
+    );
+    (target as any).visibleRanges = foldedRanges;
+
+    try {
+      session.renderFileBlame(target);
+
+      const columnItems = calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range));
+      const renderedLines = columnItems.map(item => item.range!.start.line);
+      // [0..0] (1) + 19 * [499..500] (38) + [9999..10050] (52) = 91 lines
+      assert.strictEqual(renderedLines.length, 91);
+      assert.strictEqual(renderedLines.includes(250), false);
+      assert.strictEqual(renderedLines.includes(5250), false);
+
+      const gutterLines = calls
+        .flatMap(call => call.ranges)
+        .filter(item => item instanceof Range)
+        .map(item => item.start.line);
+      assert.strictEqual(gutterLines.length, 91);
+      assert.strictEqual(gutterLines.includes(250), false);
+
+      // Re-rendering with the same covered folded ranges is a no-op.
+      const callsAfterFirst = calls.length;
+      session.renderFileBlame(target);
+      assert.strictEqual(calls.length, callsAfterFirst);
+
+      // Unfolding a hidden block triggers an immediate refresh.
+      (target as any).visibleRanges = [
+        new Range(0, 0, 0, 1),
+        new Range(499, 0, 520, 1),
+        ...foldedRanges.slice(2)
+      ];
+      session.renderFileBlame(target);
+      assert.ok(calls.length > callsAfterFirst);
+      const refreshedColumnLines = calls
+        .slice(callsAfterFirst)
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => item.range!.start.line);
+      assert.strictEqual(refreshedColumnLines.includes(510), true);
+      assert.strictEqual(refreshedColumnLines.includes(250), false);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("renders author color gutter accurately over sliced ranges", () => {
+    const { editor: target, current } = recordingEditor(
+      "/blame/author-gutter-sliced.txt",
+      [0],
+      2000
+    );
+    const decorations = new BlameDecorations();
+    const lines: SvnBlameLine[] = [
+      { line: 1, revision: "1", author: "alice" },
+      { line: 200, revision: "2", author: "bob" },
+      { line: 500, revision: "3", author: "alice" },
+      { line: 501, revision: "4", author: "carol" },
+      { line: 1500, revision: "5", author: "bob" }
+    ];
+    const colors = new Map([
+      ["alice", "#112233"],
+      ["bob", "#445566"],
+      ["carol", "#778899"]
+    ]);
+
+    const activeLines = () =>
+      [...current.values()]
+        .flat()
+        .filter(item => item instanceof Range)
+        .map(item => item.start.line + 1)
+        .sort((a, b) => a - b);
+
+    try {
+      decorations.renderAuthorColorGutter(target, lines, colors, [
+        { from: 0, to: 0 },
+        { from: 499, to: 500 }
+      ]);
+      assert.deepStrictEqual(activeLines(), [1, 500, 501]);
+
+      // Scrolling to a single range clears previously active colors outside it.
+      decorations.renderAuthorColorGutter(target, lines, colors, {
+        from: 1490,
+        to: 1510
+      });
+      assert.deepStrictEqual(activeLines(), [1500]);
+    } finally {
+      decorations.dispose();
+    }
+  });
+
+  test("pools follower renderOptions by background color in file blame", () => {
+    const { editor: target, calls } = recordingEditor(
+      "/blame/follower-pooling.txt",
+      [0],
+      6
+    );
+    const originalGetConfiguration = workspace.getConfiguration;
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string, defaultValue?: unknown) =>
+        key === "blame.compactConsecutiveLines" ? true : defaultValue
+    });
+    const decorations = new BlameDecorations();
+    try {
+      decorations.renderFileBlame(
+        target,
+        [
+          { line: 1, revision: "1", author: "alice" },
+          { line: 2, revision: "1", author: "alice" },
+          { line: 3, revision: "1", author: "alice" },
+          { line: 5, revision: "2", author: "bob" },
+          { line: 6, revision: "2", author: "bob" }
+        ],
+        true,
+        new Map([
+          ["alice", "#112233"],
+          ["bob", "#445566"]
+        ])
+      );
+
+      // Followers are set on the compact decoration type (second setDecorations call).
+      const followerItems = calls[1].ranges;
+      const byLine = new Map(
+        followerItems.map(item => [
+          item.range!.start.line + 1,
+          item.renderOptions
+        ])
+      );
+      // Lines 2 and 3 are both alice followers -> share identical renderOptions reference.
+      assert.ok(byLine.get(2));
+      assert.strictEqual(byLine.get(2), byLine.get(3));
+      // Line 4 (placeholder) and line 6 (bob follower) have distinct background colors.
+      assert.notStrictEqual(byLine.get(2), byLine.get(4));
+      assert.notStrictEqual(byLine.get(2), byLine.get(6));
+    } finally {
+      (workspace as any).getConfiguration = originalGetConfiguration;
+      decorations.dispose();
+    }
+  });
+
   test("skips gutter rendering while file blame is enabled and restores it when disabled", () => {
     const session = new BlameSession(
       {} as Repository,
@@ -1273,6 +1470,527 @@ suite("Blame interaction", () => {
     }
   });
 
+  const mdText = (value: string) =>
+    new MarkdownString().appendText(value).value;
+
+  test("renders right-side inline blame hover with revision, author, date, and fetched commit log", async () => {
+    const log = deferred<ISvnLogEntry | undefined>();
+    const session = new BlameSession(
+      {
+        blameLog: () => log.promise
+      } as unknown as Repository,
+      [
+        {
+          line: 1,
+          revision: "42",
+          author: "alice",
+          date: "2025-01-01T00:00:00Z"
+        }
+      ],
+      false,
+      true
+    );
+    const target = recordingEditor("/blame/active-hover-log.txt", [0], 1);
+    const dateText = new Date("2025-01-01T00:00:00Z").toLocaleString();
+    const hoverValues = () =>
+      target.calls
+        .flatMap(call => call.ranges)
+        .map(item => (item as { hoverMessage?: MarkdownString }).hoverMessage)
+        .filter((msg): msg is MarkdownString => msg instanceof MarkdownString)
+        .map(msg => msg.value);
+
+    try {
+      const pending = session.select(target.editor);
+      assert.ok(hoverValues().length >= 1);
+      const initialHover = hoverValues()[hoverValues().length - 1];
+      assert.ok(initialHover.includes(mdText("r42")));
+      assert.ok(initialHover.includes(mdText("alice")));
+      assert.ok(initialHover.includes(mdText(dateText)));
+      assert.strictEqual(initialHover.includes(mdText("Fix crash")), false);
+
+      log.resolve({
+        revision: "42",
+        author: "alice",
+        date: "2025-01-01T00:00:00Z",
+        msg: "Fix crash\r\n\r\nKeep multiline body\r\nsecond line\r\n",
+        paths: []
+      });
+      await pending;
+
+      const updatedHover = hoverValues()[hoverValues().length - 1];
+      assert.ok(updatedHover.includes(mdText("r42")));
+      assert.ok(updatedHover.includes(mdText("alice")));
+      assert.ok(updatedHover.includes(mdText(dateText)));
+      assert.ok(updatedHover.includes(mdText("Fix crash")));
+      assert.ok(updatedHover.includes(mdText("Keep multiline body")));
+      assert.ok(updatedHover.includes(mdText("second line")));
+      assert.strictEqual(updatedHover.includes("\r"), false);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("omits empty and whitespace-only commit messages in blame hovers", () => {
+    const line: SvnBlameLine = {
+      line: 1,
+      revision: "42",
+      author: "alice",
+      date: "2025-01-01T00:00:00Z"
+    };
+    const inlineWithoutLog = blameHoverMarkdown(line).value;
+    assert.strictEqual(blameHoverMarkdown(line, "").value, inlineWithoutLog);
+    assert.strictEqual(
+      blameHoverMarkdown(line, "   \r\n\t  ").value,
+      inlineWithoutLog
+    );
+
+    const columnWithoutLog = fileBlameHoverMarkdown(line).value;
+    assert.strictEqual(
+      fileBlameHoverMarkdown(line, "").value,
+      columnWithoutLog
+    );
+    assert.strictEqual(
+      fileBlameHoverMarkdown(line, "   \r\n\t  ").value,
+      columnWithoutLog
+    );
+
+    const multilineInline = blameHoverMarkdown(
+      line,
+      "Line 1\r\nLine 2\r\n"
+    ).value;
+    assert.ok(multilineInline.includes(mdText("Line 1\nLine 2")));
+    assert.strictEqual(multilineInline.includes("\r"), false);
+  });
+
+  test("lazy-fetches svn log on left-side file blame hover for any line and caches result", async () => {
+    const requestedRevisions: string[] = [];
+    const session = new BlameSession(
+      {
+        blameLog: async (_file: string, revision: string) => {
+          requestedRevisions.push(revision);
+          return {
+            revision,
+            author: "bob",
+            date: "2025-02-03T04:05:06Z",
+            msg: `Commit log for r${revision}\nSecond line`,
+            paths: []
+          };
+        }
+      } as unknown as Repository,
+      [
+        {
+          line: 1,
+          revision: "10",
+          author: "alice",
+          date: "2025-01-01T00:00:00Z"
+        },
+        {
+          line: 2,
+          revision: "20",
+          author: "bob",
+          date: "2025-02-03T04:05:06Z"
+        },
+        {
+          line: 3,
+          revision: "-",
+          author: "local"
+        }
+      ],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/column-hover-lazy.txt", [0], 3);
+    try {
+      // Hover line 2 (not selected line 1)
+      const hoverPromise = session.getFileBlameHover(
+        target.editor.document,
+        new Position(1, 0)
+      );
+      assert.ok(hoverPromise instanceof Promise);
+      const hover = await hoverPromise;
+      assert.ok(hover instanceof Hover);
+      const content = (hover.contents[0] as MarkdownString).value;
+      assert.ok(content.includes("bob"));
+      assert.ok(content.includes("`r20`"));
+      assert.ok(content.includes(mdText("Commit log for r20\nSecond line")));
+      assert.deepStrictEqual(requestedRevisions, ["20"]);
+
+      // Second hover on cached revision returns synchronously without refetching
+      const cached = session.getFileBlameHover(
+        target.editor.document,
+        new Position(1, 0)
+      );
+      assert.ok(cached instanceof Hover);
+      assert.ok(
+        (cached.contents[0] as MarkdownString).value.includes(
+          mdText("Commit log for r20\nSecond line")
+        )
+      );
+      assert.deepStrictEqual(requestedRevisions, ["20"]);
+
+      // Non-numeric revision ("-") returns synchronously without invoking blameLog
+      const localHover = session.getFileBlameHover(
+        target.editor.document,
+        new Position(2, 0)
+      );
+      assert.ok(localHover instanceof Hover);
+      assert.ok(
+        (localHover.contents[0] as MarkdownString).value.includes("`local`")
+      );
+      assert.deepStrictEqual(requestedRevisions, ["20"]);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("caches empty commit messages on hover so subsequent hovers do not refetch", async () => {
+    let calls = 0;
+    const session = new BlameSession(
+      {
+        blameLog: async () => {
+          calls++;
+          return {
+            revision: "15",
+            author: "alice",
+            date: "2025-01-01T00:00:00Z",
+            msg: "   \n  ",
+            paths: []
+          };
+        }
+      } as unknown as Repository,
+      [
+        {
+          line: 1,
+          revision: "15",
+          author: "alice",
+          date: "2025-01-01T00:00:00Z"
+        }
+      ],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/column-hover-empty.txt", [0], 1);
+    try {
+      const first = await session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0)
+      );
+      assert.ok(first instanceof Hover);
+      assert.strictEqual(
+        (first.contents[0] as MarkdownString).value,
+        fileBlameHoverMarkdown({
+          line: 1,
+          revision: "15",
+          author: "alice",
+          date: "2025-01-01T00:00:00Z"
+        }).value
+      );
+      assert.strictEqual(calls, 1);
+
+      const second = session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0)
+      );
+      assert.ok(second instanceof Hover);
+      assert.strictEqual(calls, 1);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("deduplicates concurrent blameLog requests and isolates cancellation between hover and select", async () => {
+    const log7 = deferred<ISvnLogEntry | undefined>();
+    const log8 = deferred<ISvnLogEntry | undefined>();
+    const calls: Array<{ revision: string; signal: AbortSignal }> = [];
+    const session = new BlameSession(
+      {
+        blameLog: (_file: string, revision: string, signal: AbortSignal) => {
+          calls.push({ revision, signal });
+          return revision === "7" ? log7.promise : log8.promise;
+        }
+      } as unknown as Repository,
+      [
+        { line: 1, revision: "7", author: "alice" },
+        { line: 2, revision: "8", author: "bob" }
+      ],
+      true,
+      true
+    );
+    const rendered: Array<[string, string | undefined]> = [];
+    (session as any).decorations = {
+      clearActive() {},
+      clearFileBlame() {},
+      clearAuthorGutter() {},
+      renderGutter() {},
+      dispose() {},
+      renderActive: (
+        _target: TextEditor,
+        blame: SvnBlameLine,
+        log?: ISvnLogEntry | string
+      ) => {
+        rendered.push([
+          blame.revision,
+          typeof log === "string" ? log : log?.msg
+        ]);
+      }
+    };
+    const target = recordingEditor("/blame/dedupe-cancel.txt", [0, 1], 2);
+    const hoverToken1 = new CancellationTokenSource();
+    const hoverToken2 = new CancellationTokenSource();
+
+    try {
+      // 1. select() and hover on rev 7 share one request; cancelling hover does not abort select()
+      const select7 = session.select(target.editor);
+      const hover7 = session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0),
+        hoverToken1.token
+      );
+      assert.strictEqual(calls.length, 1);
+      assert.strictEqual(calls[0].revision, "7");
+      assert.strictEqual(calls[0].signal.aborted, false);
+
+      hoverToken1.cancel();
+      const cancelledHover = await hover7;
+      assert.ok(cancelledHover instanceof Hover);
+      assert.strictEqual(
+        (cancelledHover.contents[0] as MarkdownString).value.includes(
+          mdText("Shared rev 7")
+        ),
+        false
+      );
+      // select() is still waiting, so underlying request stays active
+      assert.strictEqual(calls[0].signal.aborted, false);
+
+      log7.resolve({
+        revision: "7",
+        author: "alice",
+        date: "",
+        msg: "Shared rev 7",
+        paths: []
+      });
+      await select7;
+      assert.deepStrictEqual(
+        rendered.filter(([, message]) => message),
+        [["7", "Shared rev 7"]]
+      );
+
+      // 2. hover and select() on rev 8 share one request; moving selection away does not abort hover
+      (target.editor.selection as any).active = new Position(1, 0);
+      const select8 = session.select(target.editor);
+      const hover8 = session.getFileBlameHover(
+        target.editor.document,
+        new Position(1, 0),
+        hoverToken2.token
+      );
+      assert.strictEqual(calls.length, 2);
+      assert.strictEqual(calls[1].revision, "8");
+      assert.strictEqual(calls[1].signal.aborted, false);
+
+      // Move selection back to rev 7 (cached)
+      (target.editor.selection as any).active = new Position(0, 0);
+      await session.select(target.editor);
+      // Hover is still waiting on rev 8, so rev 8 request must NOT be aborted
+      assert.strictEqual(calls[1].signal.aborted, false);
+
+      log8.resolve({
+        revision: "8",
+        author: "bob",
+        date: "",
+        msg: "Hover survived selection change",
+        paths: []
+      });
+      const resolvedHover8 = await hover8;
+      await select8;
+      assert.ok(resolvedHover8 instanceof Hover);
+      assert.ok(
+        (resolvedHover8.contents[0] as MarkdownString).value.includes(
+          mdText("Hover survived selection change")
+        )
+      );
+    } finally {
+      hoverToken1.dispose();
+      hoverToken2.dispose();
+      session.dispose();
+    }
+  });
+
+  test("aborts blameLog when sole hover is cancelled and cleans up token listeners", async () => {
+    const pending = deferred<ISvnLogEntry | undefined>();
+    let signal!: AbortSignal;
+    let blameCalls = 0;
+    const session = new BlameSession(
+      {
+        blameLog: (_file: string, _revision: string, abort: AbortSignal) => {
+          blameCalls++;
+          signal = abort;
+          return pending.promise;
+        }
+      } as unknown as Repository,
+      [
+        {
+          line: 1,
+          revision: "33",
+          author: "alice",
+          date: "2025-03-04T05:06:07Z"
+        }
+      ],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/hover-cancel.txt", [0], 1);
+    let listenerDisposed = false;
+    let cancelCallback: ((e: unknown) => unknown) | undefined;
+    let cancelled = false;
+    const token: CancellationToken = {
+      get isCancellationRequested() {
+        return cancelled;
+      },
+      onCancellationRequested: (listener: (e: unknown) => unknown) => {
+        cancelCallback = listener;
+        return new Disposable(() => {
+          listenerDisposed = true;
+          cancelCallback = undefined;
+        });
+      }
+    };
+
+    try {
+      const hoverPromise = session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0),
+        token
+      );
+      assert.strictEqual(blameCalls, 1);
+      assert.strictEqual(signal.aborted, false);
+
+      cancelled = true;
+      cancelCallback?.(undefined);
+      const fallback = await hoverPromise;
+
+      assert.strictEqual(signal.aborted, true);
+      assert.strictEqual(listenerDisposed, true);
+      assert.ok(fallback instanceof Hover);
+      const text = (fallback.contents[0] as MarkdownString).value;
+      assert.ok(text.includes("alice"));
+      assert.ok(text.includes("`r33`"));
+
+      // Pre-cancelled token returns fallback immediately without invoking blameLog
+      const preCancelled = session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0),
+        token
+      );
+      assert.ok(preCancelled instanceof Hover);
+      assert.strictEqual(blameCalls, 1);
+
+      pending.resolve(undefined);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("falls back on blameLog error without caching the failure", async () => {
+    let calls = 0;
+    const session = new BlameSession(
+      {
+        blameLog: async () => {
+          calls++;
+          if (calls === 1) {
+            throw new Error("svn network unavailable");
+          }
+          return {
+            revision: "99",
+            author: "alice",
+            date: "2025-01-01T00:00:00Z",
+            msg: "Recovered commit log",
+            paths: []
+          };
+        }
+      } as unknown as Repository,
+      [
+        {
+          line: 1,
+          revision: "99",
+          author: "alice",
+          date: "2025-01-01T00:00:00Z"
+        }
+      ],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/hover-error.txt", [0], 1);
+    try {
+      const failedHover = await session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0)
+      );
+      assert.ok(failedHover instanceof Hover);
+      const failedText = (failedHover.contents[0] as MarkdownString).value;
+      assert.ok(failedText.includes("alice"));
+      assert.ok(failedText.includes("`r99`"));
+      assert.strictEqual(
+        failedText.includes(mdText("Recovered commit log")),
+        false
+      );
+
+      const retriedHover = await session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0)
+      );
+      assert.ok(retriedHover instanceof Hover);
+      assert.ok(
+        (retriedHover.contents[0] as MarkdownString).value.includes(
+          mdText("Recovered commit log")
+        )
+      );
+      assert.strictEqual(calls, 2);
+    } finally {
+      session.dispose();
+    }
+  });
+
+  test("aborts in-flight hover lookup and settles to undefined on session disposal", async () => {
+    const pending = deferred<ISvnLogEntry | undefined>();
+    let signal!: AbortSignal;
+    let listenerDisposed = false;
+    const session = new BlameSession(
+      {
+        blameLog: (_file: string, _revision: string, abort: AbortSignal) => {
+          signal = abort;
+          return pending.promise;
+        }
+      } as unknown as Repository,
+      [{ line: 1, revision: "55", author: "alice" }],
+      true,
+      false
+    );
+    const target = recordingEditor("/blame/hover-dispose.txt", [0], 1);
+    const token: CancellationToken = {
+      isCancellationRequested: false,
+      onCancellationRequested: () =>
+        new Disposable(() => {
+          listenerDisposed = true;
+        })
+    };
+
+    try {
+      const hoverPromise = session.getFileBlameHover(
+        target.editor.document,
+        new Position(0, 0),
+        token
+      );
+      session.dispose();
+      const result = await hoverPromise;
+      assert.strictEqual(signal.aborted, true);
+      assert.strictEqual(listenerDisposed, true);
+      assert.strictEqual(result, undefined);
+      pending.resolve(undefined);
+    } finally {
+      session.dispose();
+    }
+  });
+
   suite("Controller lifecycle", () => {
     const restores: Array<() => void> = [];
     const opened = new EventEmitter<Repository>();
@@ -1280,6 +1998,7 @@ suite("Blame interaction", () => {
     const listeners = new Map<string, (event: any) => void>();
     const commandHandlers = new Map<string, (...args: any[]) => unknown>();
     const informationMessages: string[] = [];
+    let hoverProvider: HoverProvider | undefined;
     let controller: BlameController;
     let active: TextEditor | undefined;
     let visibleEditors: TextEditor[] = [];
@@ -1318,6 +2037,19 @@ suite("Blame interaction", () => {
       lookup = async () => null;
       commandHandlers.clear();
       informationMessages.length = 0;
+      hoverProvider = undefined;
+      stub(
+        languages,
+        "registerHoverProvider",
+        (_selector: unknown, provider: HoverProvider) => {
+          hoverProvider = provider;
+          return new Disposable(() => {
+            if (hoverProvider === provider) {
+              hoverProvider = undefined;
+            }
+          });
+        }
+      );
       stub(
         commands,
         "registerCommand",
@@ -1360,6 +2092,7 @@ suite("Blame interaction", () => {
           window,
           [
             "onDidChangeActiveTextEditor",
+            "onDidChangeVisibleTextEditors",
             "onDidChangeTextEditorSelection",
             "onDidChangeTextEditorVisibleRanges"
           ]
@@ -1896,6 +2629,279 @@ suite("Blame interaction", () => {
       assert.equal(second.isFileBlameEnabled(), true);
     });
 
+    test("re-renders an existing session when returning to a tab with auto-blame disabled", async () => {
+      stub(workspace, "getConfiguration", () => ({
+        get: () => false
+      }));
+      const first = fullEditor("/blame/tab-return-manual.txt");
+      const second = fullEditor("/blame/tab-return-manual.txt");
+      const rendered: TextEditor[] = [];
+      const selected: TextEditor[] = [];
+      (controller as any).sessions.set(first.document.uri.fsPath, {
+        render(target: TextEditor) {
+          rendered.push(target);
+        },
+        select: async (target: TextEditor) => {
+          selected.push(target);
+        },
+        dispose() {}
+      });
+
+      active = second;
+      visibleEditors = [second];
+      listeners.get("onDidChangeActiveTextEditor")!(second);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.deepStrictEqual(rendered, [second]);
+      assert.deepStrictEqual(selected, [second]);
+    });
+
+    test("preserves file-blame-only mode and re-renders when returning to a tab with auto-blame enabled", async () => {
+      const first = fullEditor("/blame/tab-return-auto.txt");
+      const second = fullEditor("/blame/tab-return-auto.txt");
+      const file = first.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = first;
+      visibleEditors = [first];
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+
+      const rendered: TextEditor[] = [];
+      const selected: TextEditor[] = [];
+      const origRender = session.render.bind(session);
+      const origSelect = session.select.bind(session);
+      session.render = target => {
+        rendered.push(target);
+        origRender(target);
+      };
+      session.select = async target => {
+        selected.push(target);
+        await origSelect(target);
+      };
+
+      active = second;
+      visibleEditors = [second];
+      listeners.get("onDidChangeActiveTextEditor")!(second);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+      assert.deepStrictEqual(rendered, [second]);
+      assert.deepStrictEqual(selected, [second]);
+    });
+
+    test("renders an existing session into newly visible split editors", () => {
+      const first = fullEditor("/blame/split-visible.txt");
+      const second = fullEditor("/blame/split-visible.txt");
+      const rendered: TextEditor[] = [];
+      const selected: TextEditor[] = [];
+      (controller as any).sessions.set(first.document.uri.fsPath, {
+        render(target: TextEditor) {
+          rendered.push(target);
+        },
+        select: async (target: TextEditor) => {
+          selected.push(target);
+        },
+        dispose() {}
+      });
+      active = first;
+      visibleEditors = [first, second];
+
+      listeners.get("onDidChangeVisibleTextEditors")!([first, second]);
+
+      assert.deepStrictEqual(rendered, [first, second]);
+      assert.deepStrictEqual(selected, [first]);
+    });
+
+    test("synchronizes sibling split editors when toggling file blame or ordinary blame", async () => {
+      const first = fullEditor("/blame/split-toggle.txt");
+      const second = fullEditor("/blame/split-toggle.txt");
+      const file = first.document.uri.fsPath;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "-" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = first;
+      visibleEditors = [first, second];
+
+      await toggleBlame();
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+
+      const rendered: TextEditor[] = [];
+      const origRender = session.render.bind(session);
+      session.render = target => {
+        rendered.push(target);
+        origRender(target);
+      };
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.ok(rendered.includes(second));
+
+      rendered.length = 0;
+      await toggleBlame();
+      assert.ok(rendered.includes(second));
+    });
+
+    test("renders into live visible editors instead of a stale editor when async blame completes", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const stale = fullEditor("/blame/stale-async.txt");
+      const replacement = fullEditor("/blame/stale-async.txt");
+      const other = fullEditor("/blame/other-async.txt");
+      const file = stale.document.uri.fsPath;
+      let staleDecorations = 0;
+      let replacementDecorations = 0;
+      (stale as any).setDecorations = () => {
+        staleDecorations++;
+      };
+      (replacement as any).setDecorations = () => {
+        replacementDecorations++;
+      };
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = stale;
+      visibleEditors = [stale];
+
+      const pendingCmd = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+
+      // Switch away to another tab and return to a newly created TextEditor
+      active = other;
+      visibleEditors = [other];
+      active = replacement;
+      visibleEditors = [replacement];
+
+      blame.resolve([{ line: 1, revision: "-", author: "alice" }]);
+      await pendingCmd;
+
+      assert.equal((controller as any).sessions.has(file), true);
+      assert.equal(staleDecorations, 0);
+      assert.ok(replacementDecorations > 0);
+    });
+
+    test("skips rendering a stale editor when user stays on another tab as async blame completes", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      const stale = fullEditor("/blame/stale-background.txt");
+      const other = fullEditor("/blame/other-background.txt");
+      const file = stale.document.uri.fsPath;
+      let staleDecorations = 0;
+      (stale as any).setDecorations = () => {
+        staleDecorations++;
+      };
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => blame.promise
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = stale;
+      visibleEditors = [stale];
+
+      const pendingCmd = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+
+      active = other;
+      visibleEditors = [other];
+
+      blame.resolve([{ line: 1, revision: "-", author: "alice" }]);
+      await pendingCmd;
+
+      assert.equal((controller as any).sessions.has(file), true);
+      assert.equal(staleDecorations, 0);
+    });
+
+    test("restores ordinary auto-blame instead of creating a hidden session when undo or save follows an aborted pending blame", async () => {
+      const pendingBlame = deferred<SvnBlameLine[]>();
+      const target = fullEditor("/blame/aborted-auto.txt");
+      const file = target.document.uri.fsPath;
+      let blameCalls = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => {
+          blameCalls++;
+          return blameCalls === 1
+            ? pendingBlame.promise
+            : [{ line: 1, revision: "-" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+      visibleEditors = [target];
+
+      // Start auto-blame (pending)
+      listeners.get("onDidChangeActiveTextEditor")!(target);
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      // Typing dirties the document and aborts the pending blame
+      (target.document as any).isDirty = true;
+      listeners.get("onDidChangeTextDocument")!({
+        document: target.document,
+        contentChanges: []
+      });
+      assert.equal((controller as any).pendingBlame.has(file), false);
+      assert.equal((controller as any).sessions.has(file), false);
+
+      // Undoing makes the document clean again and triggers restartAutoBlame
+      (target.document as any).isDirty = false;
+      listeners.get("onDidChangeTextDocument")!({
+        document: target.document,
+        contentChanges: []
+      });
+      pendingBlame.resolve([{ line: 1, revision: "-" }]);
+
+      let session = (controller as any).sessions.get(file) as
+        BlameSession | undefined;
+      for (let i = 0; i < 20 && !session; i++) {
+        await new Promise(resolve => setImmediate(resolve));
+        session = (controller as any).sessions.get(file) as
+          BlameSession | undefined;
+      }
+      assert.ok(session);
+      assert.equal(session.isBlameEnabled(), true);
+      assert.equal(session.isFileBlameEnabled(), false);
+    });
+
+    test("does not query blameLog in select when both blame modes are disabled", async () => {
+      let logCalls = 0;
+      const session = new BlameSession(
+        {
+          blameLog: async () => {
+            logCalls++;
+            return { msg: "unused" } as ISvnLogEntry;
+          }
+        } as unknown as Repository,
+        [{ line: 1, revision: "42" }],
+        false,
+        false
+      );
+      try {
+        await session.select(fullEditor("/blame/disabled-select.txt"));
+        assert.equal(logCalls, 0);
+      } finally {
+        session.dispose();
+      }
+    });
+
     test("updates file blame immediately and debounces gutter and selection", async () => {
       const targets = [editor("/blame/one.txt"), editor("/blame/two.txt")];
       const counts = targets.map(() => ({
@@ -2248,6 +3254,37 @@ suite("Blame interaction", () => {
       assert.strictEqual(openedUris.length, 1);
       assert.strictEqual(openedUris[0].scheme, "svn");
       assert.match(openedUris[0].path, /svn\.log$/);
+    });
+
+    test("forwards cancellation token from hover provider to blame session", async () => {
+      const target = fullEditor("/blame/hover-token.txt");
+      const tokenSource = new CancellationTokenSource();
+      let receivedToken: CancellationToken | undefined;
+      const expected = new Hover(new MarkdownString("test"));
+      (controller as any).sessions.set(target.document.uri.fsPath, {
+        getFileBlameHover: (
+          _document: unknown,
+          _position: unknown,
+          token?: CancellationToken
+        ) => {
+          receivedToken = token;
+          return expected;
+        },
+        dispose() {}
+      });
+
+      try {
+        assert.ok(hoverProvider);
+        const result = await hoverProvider.provideHover(
+          target.document,
+          new Position(0, 0),
+          tokenSource.token
+        );
+        assert.strictEqual(result, expected);
+        assert.strictEqual(receivedToken, tokenSource.token);
+      } finally {
+        tokenSource.dispose();
+      }
     });
   });
 });

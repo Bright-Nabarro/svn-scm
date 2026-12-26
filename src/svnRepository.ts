@@ -45,6 +45,7 @@ import {
 import { matchAll } from "./util/globMatch";
 import { parseDiffXml } from "./parser/diffParser";
 import { parseBlameXml, SvnBlameLine } from "./parser/blameParser";
+import { isBlameLogRevision } from "./blameFormat";
 
 export class Repository {
   public get usesPerDirectoryMetadata(): boolean {
@@ -148,7 +149,9 @@ export class Repository {
   public removeAbsolutePath(file: string) {
     file = fixPathSeparator(file);
 
-    file = path.relative(this.workspaceRoot, file);
+    if (path.isAbsolute(file)) {
+      file = path.relative(this.workspaceRoot, file);
+    }
 
     if (file === "") {
       file = ".";
@@ -203,7 +206,7 @@ export class Repository {
     revision: string,
     signal?: AbortSignal
   ): Promise<ISvnLogEntry | undefined> {
-    if (!/^\d+$/.test(revision)) {
+    if (!isBlameLogRevision(revision)) {
       return undefined;
     }
 
@@ -280,6 +283,10 @@ export class Repository {
     skipCache: boolean = false,
     isUrl: boolean = false
   ): Promise<ISvnInfo> {
+    if (file && !isUrl) {
+      file = fixPathSeparator(file);
+    }
+
     if (!skipCache && this._infoCache[file]) {
       return this._infoCache[file];
     }
@@ -291,10 +298,7 @@ export class Repository {
     }
 
     if (file) {
-      if (!isUrl) {
-        file = fixPathSeparator(file);
-      }
-      args.push(file);
+      args.push(fixPegRevision(file));
     }
 
     const result = await this.exec(args);

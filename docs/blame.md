@@ -9,7 +9,7 @@ SVN for VSCode can annotate a saved, versioned file with the revision that last 
 - **SVN: Toggle File Blame** adds or removes file blame mode, including the left-side file blame column and author gutter. While `svn blame` is running interactively, a cancellable notification progress bar is shown and repeated `Toggle File Blame` clicks are ignored until loading finishes or is cancelled (via the progress bar or **SVN: Hide Blame**).
 - **SVN: Toggle File Blame Column** hides or restores only the left-side file blame column. It is also available from the line-number/gutter context menu and keeps the author gutter and selected-line annotation.
 
-When blame is active, the editor gutter groups lines by revision. When `svn.blame.inline` is enabled, the active line shows its author, date and revision inline, and hovering the inline annotation expands a commit details panel loaded lazily via `svn log --xml -r <rev>` (author, date, revision, full commit message, Copy Revision, and Open Full Log actions). Hovering the left-side file blame column keeps its concise author, date, revision, and commit message tooltip.
+When blame is active, the editor gutter groups lines by revision. When `svn.blame.inline` is enabled, the active line shows its author, date and revision inline, and hovering the inline annotation expands a commit details panel loaded lazily via `svn log --xml -r <rev>` (author, date, revision, full commit message, Copy Revision, and Open Full Log actions). Hovering the left-side file blame column or a gutter decoration keeps its concise author, date, revision, and commit message tooltip, loaded lazily via `svn log -r <rev>`.
 
 ## File blame
 
@@ -25,16 +25,21 @@ adjacent lines by different authors receive different colors whenever palette
 colors are available, and when all palette colors conflict with adjacent
 authors the color with the fewest adjacent conflicts is chosen.
 It reuses the existing blame result,
-so enabling it does not issue another SVN command. Every attributed line shows
-its author and revision label. A file is rendered in full unless it
-exceeds both 10,000 lines and 2,000 unique revisions; those files render the
-visible range plus at least 500 lines of padding. Edits refresh the column after
+so enabling it does not issue another SVN command. By default every attributed
+line shows its author and revision label (consecutive lines from the same
+revision can optionally be compacted via `svn.blame.compactConsecutiveLines`).
+A file is rendered in full unless it exceeds 10,000 lines or 2,000 unique
+revisions; those files render the visible ranges plus at least 500 lines of
+outer padding above the first visible range and below the last visible range,
+skipping hidden folded lines between disjoint visible ranges. Edits refresh the
+column after
 a short pause. Edited or newly inserted lines keep a blank placeholder so the
 code column stays aligned. File blame mode and the column's hidden or visible
 state are preserved when auto-blame reloads the file after saving. The column is
-26 editor characters wide. Hovering the column shows the author, full date,
-revision, and the commit message when it has already been loaded for the
-selected revision.
+26 editor characters wide. Hovering any attributed line in the column shows the
+author, full date, revision, and loads its commit message on demand via
+`svn log -r <rev>` (returning immediately when already cached, and falling back
+to revision, author, and date if loading fails or is cancelled).
 
 ## Settings
 
@@ -56,6 +61,6 @@ Blame is deliberately independent from status refresh. Enabling or using it does
 
 Decorations are limited to the visible editor ranges plus a buffer. The blame result is cached for the open document. Local edits shift attribution for untouched lines and remove attribution from lines changed in memory rather than assigning an old revision to new text. Closing the document, hiding blame, closing its repository, or disposing the extension cancels pending blame/log work and removes the cache and decorations.
 
-Rapid selection and gutter viewport events are debounced separately for each editor. The file blame column updates immediately on visible-range changes so a jump does not leave the target viewport undecorated. Selections on the same revision share a pending log lookup; moving to another revision cancels it. Pending editor timers are cancelled when blame is cleared or the controller is disposed.
+Rapid selection and gutter viewport events are debounced separately for each editor. The file blame column updates immediately on visible-range changes so a jump does not leave the target viewport undecorated. Concurrent log lookups for the same revision across selections and file blame column hovers are deduplicated and cached per session; cancelling one consumer only aborts the underlying `svn log` process when no other consumer still waits on that revision. Pending editor timers are cancelled when blame is cleared or the controller is disposed.
 
 The implementation was informed by the MIT-licensed `opista/svn-blamer` extension, but uses this extension's existing SVN and lifecycle infrastructure rather than embedding a second SVN/process/authentication stack.

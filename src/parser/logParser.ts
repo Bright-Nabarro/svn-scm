@@ -67,9 +67,13 @@ export async function parseSvnLog(content: string): Promise<ISvnLogEntry[]> {
         return;
       }
       let transformed = [];
-      if (Array.isArray(result?.logentry)) {
+      if (result && Array.isArray(result.logentry)) {
         transformed = result.logentry;
-      } else if (result?.logentry && typeof result.logentry === "object") {
+      } else if (
+        result &&
+        typeof result.logentry === "object" &&
+        result.logentry !== null
+      ) {
         transformed = [result.logentry];
       }
       for (const logentry of transformed) {

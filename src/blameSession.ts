@@ -1,4 +1,5 @@
 import {
+  CancellationToken,
   Disposable,
   Hover,
   Position,
@@ -14,9 +15,11 @@ import {
 } from "./blameAuthorColors";
 import { BlameDecorations, fileBlameHoverMarkdown } from "./blameDecorations";
 import {
-  fileBlameViewportRange,
-  fileBlameVisibleRange,
+  fileBlameViewportRanges,
+  fileBlameVisibleRanges,
   FileBlameViewportRange,
+  isBlameLogRevision,
+  normalizeBlameCommitMessage,
   shouldRefreshFileBlameViewport,
   shouldUseFileBlameViewport
 } from "./blameFormat";
@@ -27,13 +30,19 @@ import { Repository } from "./repository";
 import { SvnCancellationError } from "./svnProcess";
 import { ISvnLogEntry } from "./common/types";
 
+interface PendingBlameLog {
+  controller: AbortController;
+  promise: Promise<ISvnLogEntry | undefined>;
+  waiters: Map<object, () => void>;
+}
+
 export class BlameSession implements Disposable {
   private readonly logs = new Map<string, ISvnLogEntry>();
   private authorColors: Map<string, string>;
   private readonly decorations = new BlameDecorations();
   private fileBlameRendered = new WeakMap<
     TextEditor,
-    FileBlameViewportRange | undefined
+    readonly FileBlameViewportRange[] | undefined
   >();
   private revisions = new Set<string>();
   private fileBlameColumnVisible: boolean;
@@ -42,11 +51,11 @@ export class BlameSession implements Disposable {
     ReturnType<typeof setTimeout>
   >();
   private selectionGeneration = 0;
-  private pendingLog?: {
+  private selectionLog?: {
     revision: string;
     controller: AbortController;
-    promise: Promise<ISvnLogEntry | undefined>;
   };
+  private readonly pendingLogs = new Map<string, PendingBlameLog>();
   private disposed = false;
 
   constructor(
@@ -119,8 +128,8 @@ export class BlameSession implements Disposable {
       return;
     }
 
-    const visible = fileBlameVisibleRange(editor.visibleRanges);
-    if (!visible) {
+    const visible = fileBlameVisibleRanges(editor.visibleRanges, lineCount);
+    if (!visible.length) {
       return;
     }
 
@@ -128,15 +137,13 @@ export class BlameSession implements Disposable {
     if (
       this.fileBlameRendered.has(editor) &&
       rendered &&
-      !shouldRefreshFileBlameViewport(
-        visible.from,
-        visible.to,
-        rendered.from,
-        rendered.to,
-        undefined,
-        lineCount
-      )
+      !shouldRefreshFileBlameViewport(visible, rendered, undefined, lineCount)
     ) {
+      return;
+    }
+
+    const viewport = fileBlameViewportRanges(editor.visibleRanges, lineCount);
+    if (!viewport.length) {
       return;
     }
 
@@ -145,12 +152,10 @@ export class BlameSession implements Disposable {
       this.lines,
       false,
       this.authorColors,
-      this.fileBlameColumnVisible
+      this.fileBlameColumnVisible,
+      viewport
     );
-    this.fileBlameRendered.set(
-      editor,
-      fileBlameViewportRange(editor.visibleRanges, lineCount)
-    );
+    this.fileBlameRendered.set(editor, viewport);
   }
 
   public renderGutter(editor: TextEditor): void {
@@ -261,8 +266,9 @@ export class BlameSession implements Disposable {
 
   public getFileBlameHover(
     document: TextDocument,
-    position: Position
-  ): Hover | undefined {
+    position: Position,
+    token?: CancellationToken
+  ): Hover | undefined | Promise<Hover | undefined> {
     if (
       this.disposed ||
       !this.fileBlameEnabled ||
@@ -283,6 +289,49 @@ export class BlameSession implements Disposable {
       position.line,
       document.lineAt(position.line).text.length
     );
+
+    if (
+      this.logs.has(line.revision) ||
+      !isBlameLogRevision(line.revision) ||
+      token?.isCancellationRequested
+    ) {
+      return new Hover(
+        fileBlameHoverMarkdown(line, this.logs.get(line.revision)?.msg),
+        range
+      );
+    }
+
+    return this.loadFileBlameHover(document, line, range, token);
+  }
+
+  private async loadFileBlameHover(
+    document: TextDocument,
+    line: SvnBlameLine,
+    range: Range,
+    token?: CancellationToken
+  ): Promise<Hover | undefined> {
+    const controller = new AbortController();
+    const subscription = token?.onCancellationRequested(() =>
+      controller.abort()
+    );
+    if (token?.isCancellationRequested) {
+      controller.abort();
+    }
+
+    try {
+      await this.loadLog(document.uri.fsPath, line.revision, controller.signal);
+    } finally {
+      subscription?.dispose();
+    }
+
+    if (
+      this.disposed ||
+      !this.fileBlameEnabled ||
+      !this.fileBlameColumnVisible
+    ) {
+      return undefined;
+    }
+
     return new Hover(
       fileBlameHoverMarkdown(line, this.logs.get(line.revision)?.msg),
       range
@@ -292,12 +341,18 @@ export class BlameSession implements Disposable {
   public async select(editor: TextEditor): Promise<void> {
     if (this.disposed) return;
 
+    if (!this.blameEnabled && !this.fileBlameEnabled) {
+      this.cancelSelection();
+      this.decorations.clearActive();
+      return;
+    }
+
     const generation = ++this.selectionGeneration;
     const selectedLine = editor.selection.active.line + 1;
     const blame = this.lines.find(line => line.line === selectedLine);
-    if (this.pendingLog && this.pendingLog.revision !== blame?.revision) {
-      this.pendingLog.controller.abort();
-      this.pendingLog = undefined;
+    if (this.selectionLog && this.selectionLog.revision !== blame?.revision) {
+      this.selectionLog.controller.abort();
+      this.selectionLog = undefined;
     }
 
     this.decorations.clearActive();
@@ -307,9 +362,9 @@ export class BlameSession implements Disposable {
       workspace.getConfiguration("svn", editor.document.uri).get("blame.inline")
     );
     if (!inlineEnabled) {
-      if (this.pendingLog) {
-        this.pendingLog.controller.abort();
-        this.pendingLog = undefined;
+      if (this.selectionLog) {
+        this.selectionLog.controller.abort();
+        this.selectionLog = undefined;
       }
       return;
     }
@@ -321,7 +376,7 @@ export class BlameSession implements Disposable {
       editor.selection.active.line + 1 === selectedLine;
 
     const canFetchLog =
-      !this.logs.has(blame.revision) && /^\d+$/.test(blame.revision);
+      !this.logs.has(blame.revision) && isBlameLogRevision(blame.revision);
 
     const renderActive = (loading: boolean) => {
       if (!isCurrent()) return;
@@ -343,46 +398,140 @@ export class BlameSession implements Disposable {
       return;
     }
 
-    let request = this.pendingLog;
-    if (!request) {
-      const controller = new AbortController();
-      request = {
+    let selectionRequest = this.selectionLog;
+    if (!selectionRequest) {
+      selectionRequest = {
         revision: blame.revision,
-        controller,
-        promise: this.repository.blameLog(
-          editor.document.uri.fsPath,
-          blame.revision,
-          controller.signal
-        )
+        controller: new AbortController()
       };
-      this.pendingLog = request;
+      this.selectionLog = selectionRequest;
     }
-    const { controller } = request;
 
     try {
-      const entry = await request.promise;
-      if (controller.signal.aborted || !isCurrent()) return;
+      const entry = await this.loadLog(
+        editor.document.uri.fsPath,
+        blame.revision,
+        selectionRequest.controller.signal
+      );
+      if (selectionRequest.controller.signal.aborted || !isCurrent()) {
+        return;
+      }
       if (!entry) {
         renderActive(false);
         return;
       }
 
-      this.logs.set(blame.revision, entry);
       this.renderGutter(editor);
       renderActive(false);
-    } catch (error) {
-      if (
-        !(error instanceof SvnCancellationError) &&
-        !controller.signal.aborted
-      ) {
-        // Per-line blame remains useful even if revision details are unavailable.
-        renderActive(false);
-      }
     } finally {
-      if (this.pendingLog === request) {
-        this.pendingLog = undefined;
+      if (
+        this.selectionLog === selectionRequest &&
+        this.selectionGeneration === generation
+      ) {
+        this.selectionLog = undefined;
       }
     }
+  }
+
+  private loadLog(
+    file: string,
+    revision: string,
+    signal: AbortSignal
+  ): Promise<ISvnLogEntry | undefined> {
+    if (this.disposed || signal.aborted) {
+      return Promise.resolve(undefined);
+    }
+    if (this.logs.has(revision)) {
+      return Promise.resolve(this.logs.get(revision));
+    }
+    if (!isBlameLogRevision(revision)) {
+      return Promise.resolve(undefined);
+    }
+
+    let pending = this.pendingLogs.get(revision);
+    if (!pending) {
+      const controller = new AbortController();
+      const waiters = new Map<object, () => void>();
+      let rawPromise: Promise<ISvnLogEntry | undefined>;
+      try {
+        rawPromise = this.repository.blameLog(
+          file,
+          revision,
+          controller.signal
+        );
+      } catch (error) {
+        rawPromise = Promise.reject(error);
+      }
+      const created: PendingBlameLog = {
+        controller,
+        waiters,
+        promise: Promise.resolve(undefined)
+      };
+      created.promise = rawPromise
+        .then(entry => {
+          if (!entry || this.disposed || controller.signal.aborted) {
+            return undefined;
+          }
+          const normalizedEntry: ISvnLogEntry = {
+            ...entry,
+            msg: normalizeBlameCommitMessage(entry.msg) ?? ""
+          };
+          this.logs.set(revision, normalizedEntry);
+          return normalizedEntry;
+        })
+        .catch(error => {
+          if (
+            !(error instanceof SvnCancellationError) &&
+            !controller.signal.aborted
+          ) {
+            // Per-line blame remains useful even if revision details are unavailable.
+          }
+          return undefined;
+        })
+        .finally(() => {
+          if (this.pendingLogs.get(revision) === created) {
+            this.pendingLogs.delete(revision);
+          }
+        });
+      pending = created;
+      this.pendingLogs.set(revision, pending);
+    }
+
+    const currentPending = pending;
+    const waiter = {};
+
+    return new Promise<ISvnLogEntry | undefined>(resolve => {
+      let settled = false;
+      const cleanup = () => {
+        currentPending.waiters.delete(waiter);
+        signal.removeEventListener("abort", onAbort);
+      };
+      const finish = (value: ISvnLogEntry | undefined) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(value);
+      };
+      const onAbort = () => {
+        finish(undefined);
+        if (currentPending.waiters.size === 0) {
+          currentPending.controller.abort();
+          if (this.pendingLogs.get(revision) === currentPending) {
+            this.pendingLogs.delete(revision);
+          }
+        }
+      };
+
+      currentPending.waiters.set(waiter, () => finish(undefined));
+
+      if (signal.aborted) {
+        onAbort();
+        return;
+      }
+
+      signal.addEventListener("abort", onAbort, { once: true });
+      void currentPending.promise.then(finish);
+    });
   }
 
   public applyDocumentChange(
@@ -485,12 +634,19 @@ export class BlameSession implements Disposable {
     this.disposed = true;
     this.cancelFileBlameTimers();
     this.cancelSelection();
+    for (const pending of this.pendingLogs.values()) {
+      pending.controller.abort();
+      for (const settle of [...pending.waiters.values()]) {
+        settle();
+      }
+    }
+    this.pendingLogs.clear();
     this.decorations.dispose();
   }
 
   private cancelSelection(): void {
     this.selectionGeneration++;
-    this.pendingLog?.controller.abort();
-    this.pendingLog = undefined;
+    this.selectionLog?.controller.abort();
+    this.selectionLog = undefined;
   }
 }

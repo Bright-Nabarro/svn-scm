@@ -1,3 +1,16 @@
+# [2.25.1](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.25.1) (2026-12-17)
+
+First GitHub release of **SVN for VSCode** (`lin17.svn-for-vscode`).
+
+### Changes
+
+* Toggle File Blame from the editor toolbar to see the author and revision
+  alongside the code, with author colors in the gutter.
+* Use **Toggle File Blame Column** in the line-number context menu to hide or
+  restore the text column while keeping the author colors and current-line
+  annotation visible.
+* Skip files without committed history when showing blame.
+
 # [2.25.0](https://github.com/AntonM030481/svn-scm/compare/v2.24.0...v2.25.0) (2026-10-05)
 
 Marketplace identity, blame stabilization, and staged-only commit release.

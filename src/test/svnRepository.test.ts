@@ -11,6 +11,7 @@ import { parseStatusXml } from "../parser/statusParser";
 import { Svn, svnErrorCodes } from "../svn";
 import SvnError from "../svnError";
 import { Repository } from "../svnRepository";
+import { fixPathSeparator } from "../util";
 
 suite("Svn Repository Tests", () => {
   let svn: Svn | null;
@@ -612,43 +613,244 @@ suite("Svn Repository Tests", () => {
     await repository.rename("test.php", "tester.php");
   });
 
-  test("blameLog queries XML log without verbose file list for numeric revisions and skips non-numeric ones", async () => {
+  test("blameLog runs svn log for numeric revisions with peg-escaped targets", async () => {
     svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-log-target");
+    const file = path.join(workspaceRoot, "nested", "user@host.txt");
     const repository = await new Repository(
       svn,
-      "/tmp/wc",
-      "/tmp/wc",
+      workspaceRoot,
+      workspaceRoot,
       ConstructorPolicy.LateInit
     );
-    const calls: string[][] = [];
-    repository.exec = async (args: string[]) => {
-      calls.push(args);
+    const controller = new AbortController();
+    const calls: Array<{ args: string[]; options?: ICpOptions }> = [];
+    repository.exec = async (args, execOptions) => {
+      calls.push({ args, options: execOptions });
       return {
         exitCode: 0,
         stderr: "",
         stdout: `<?xml version="1.0" encoding="UTF-8"?>
-<log>
-  <logentry revision="42">
-    <author>alice@example.com</author>
-    <date>2025-01-02T03:04:05.000000Z</date>
-    <msg>fix(app): preserve details</msg>
-  </logentry>
-</log>`
+          <log>
+            <logentry revision="42">
+              <author>alice</author>
+              <date>2026-09-10T12:00:00.000000Z</date>
+              <msg>Summary line\n\nDetailed explanation</msg>
+            </logentry>
+          </log>`
       };
     };
 
-    assert.strictEqual(
-      await repository.blameLog("/tmp/wc/src/app.ts", "-"),
-      undefined
-    );
-    assert.strictEqual(calls.length, 0);
+    const entry = await repository.blameLog(file, "42", controller.signal);
 
-    const entry = await repository.blameLog("/tmp/wc/src/app.ts", "42");
-    assert.strictEqual(calls.length, 1);
-    assert.deepStrictEqual(calls[0].slice(0, 4), ["log", "--xml", "-r", "42"]);
-    assert.strictEqual(calls[0].includes("-v"), false);
+    assert.equal(calls.length, 1);
+    assert.deepStrictEqual(calls[0].args, [
+      "log",
+      "--xml",
+      "-r",
+      "42",
+      `${path.join("nested", "user@host.txt")}@`
+    ]);
+    assert.strictEqual(calls[0].options?.logReason, "blame-log");
+    assert.strictEqual(calls[0].options?.signal, controller.signal);
     assert.strictEqual(entry?.revision, "42");
-    assert.strictEqual(entry?.msg, "fix(app): preserve details");
+    assert.strictEqual(entry?.author, "alice");
+    assert.strictEqual(entry?.msg, "Summary line\n\nDetailed explanation");
+  });
+
+  test("blameLog skips non-numeric revisions without invoking svn", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-log-skip");
+    const file = path.join(workspaceRoot, "file.txt");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    let execCalls = 0;
+    repository.exec = async () => {
+      execCalls += 1;
+      throw new Error("must not invoke svn for non-numeric revisions");
+    };
+
+    for (const revision of ["-", "", "HEAD", "42a", "\\d"]) {
+      assert.strictEqual(
+        await repository.blameLog(file, revision),
+        undefined,
+        `revision ${JSON.stringify(revision)}`
+      );
+    }
+    assert.strictEqual(execCalls, 0);
+  });
+
+  test("blameLog handles empty commit messages and empty log XML", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-log-empty");
+    const file = path.join(workspaceRoot, "file.txt");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+
+    repository.exec = async () => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: `<?xml version="1.0" encoding="UTF-8"?>
+        <log>
+          <logentry revision="7">
+            <author>bob</author>
+            <date>2026-09-10T12:00:00.000000Z</date>
+            <msg></msg>
+          </logentry>
+        </log>`
+    });
+    const emptyMsgEntry = await repository.blameLog(file, "7");
+    assert.strictEqual(emptyMsgEntry?.revision, "7");
+    assert.strictEqual(emptyMsgEntry?.msg, "");
+
+    repository.exec = async () => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: "<log></log>"
+    });
+    assert.strictEqual(await repository.blameLog(file, "8"), undefined);
+  });
+
+  test("removeAbsolutePath escapes @ once for absolute and relative paths", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("peg-root");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+
+    assert.equal(
+      repository.removeAbsolutePath(path.join(workspaceRoot, "file@v2.ts")),
+      "file@v2.ts@"
+    );
+    assert.equal(
+      repository.removeAbsolutePath(
+        path.join(workspaceRoot, "dir@1", "file.ts")
+      ),
+      `${path.join("dir@1", "file.ts")}@`
+    );
+    assert.equal(
+      repository.removeAbsolutePath(
+        path.join(workspaceRoot, "dir@1", "file@v3.ts")
+      ),
+      `${path.join("dir@1", "file@v3.ts")}@`
+    );
+    assert.equal(repository.removeAbsolutePath("file@v2.ts"), "file@v2.ts@");
+    assert.equal(
+      repository.removeAbsolutePath("dir@1/file.ts"),
+      `${path.join("dir@1", "file.ts")}@`
+    );
+    assert.equal(
+      repository.removeAbsolutePath(path.join(workspaceRoot, "plain.ts")),
+      "plain.ts"
+    );
+    assert.equal(repository.removeAbsolutePath(workspaceRoot), ".");
+  });
+
+  test("blame escapes @ once for absolute and relative paths", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-peg-root");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    const calls: Array<{ args: string[]; options?: ICpOptions }> = [];
+    repository.exec = async (args, execOptions) => {
+      calls.push({ args, options: execOptions });
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout:
+          '<?xml version="1.0" encoding="UTF-8"?><blame><target path="file@v2.ts"><entry line-number="1"><commit revision="3"><author>alice</author><date>2026-09-10T00:00:00.000000Z</date></commit></entry></target></blame>'
+      };
+    };
+
+    const absFileAt = path.join(workspaceRoot, "file@v2.ts");
+    const absDirAt = path.join(workspaceRoot, "dir@1", "file.ts");
+    const absPlain = path.join(workspaceRoot, "plain.ts");
+
+    const lines = await repository.blame(absFileAt);
+    await repository.blame(absDirAt);
+    await repository.blame("file@v2.ts");
+    await repository.blame("dir@1/file.ts");
+    await repository.blame(absPlain);
+
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].revision, "3");
+    assert.deepEqual(
+      calls.map(call => call.args),
+      [
+        ["blame", "--xml", "-x", "-w --ignore-eol-style", "file@v2.ts@"],
+        [
+          "blame",
+          "--xml",
+          "-x",
+          "-w --ignore-eol-style",
+          `${path.join("dir@1", "file.ts")}@`
+        ],
+        ["blame", "--xml", "-x", "-w --ignore-eol-style", "file@v2.ts@"],
+        [
+          "blame",
+          "--xml",
+          "-x",
+          "-w --ignore-eol-style",
+          `${path.join("dir@1", "file.ts")}@`
+        ],
+        ["blame", "--xml", "-x", "-w --ignore-eol-style", "plain.ts"]
+      ]
+    );
+    assert.ok(calls.every(call => call.options?.logReason === "blame"));
+  });
+
+  test("getInfo escapes @ for local paths and URLs while preserving cache lookups", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("wc@root");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    const calls: string[][] = [];
+    repository.exec = async args => {
+      calls.push(args);
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout:
+          '<?xml version="1.0" encoding="UTF-8"?><info><entry kind="file" path="file@v2.ts" revision="42"><url>https://example.test/svn/project/trunk/file@v2.ts</url><repository><root>https://example.test/svn/project</root><uuid>test-repository-uuid</uuid></repository></entry></info>'
+      };
+    };
+
+    const fileAt = path.join(workspaceRoot, "file@v2.ts");
+    const dirAt = path.join(workspaceRoot, "dir@1", "file.ts");
+    const urlAt = "https://example.test/svn/project/trunk/file@v2.ts";
+    const plain = "plain.ts";
+
+    await repository.getInfo(fileAt, undefined, false);
+    await repository.getInfo(fileAt, undefined, false);
+    await repository.getInfo(dirAt, undefined, true);
+    await repository.getInfo(urlAt, undefined, true, true);
+    await repository.getInfo(plain, undefined, true);
+
+    assert.deepEqual(calls, [
+      ["info", "--xml", `${fixPathSeparator(fileAt)}@`],
+      ["info", "--xml", `${fixPathSeparator(dirAt)}@`],
+      ["info", "--xml", `${urlAt}@`],
+      ["info", "--xml", plain]
+    ]);
   });
 
   test("plainLogByRevisionBuffer renders UTF-8 log with changed paths from XML output", async () => {

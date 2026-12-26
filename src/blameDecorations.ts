@@ -12,11 +12,14 @@ import {
 import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
   activeBlameText,
-  buildFileBlameRangeEntries,
+  buildFileBlameEntriesForRanges,
   fileBlameAuthorMax,
-  fileBlameViewportRange,
+  fileBlameViewportRanges,
   FileBlameViewportRange,
-  revisionLabel
+  mergeFileBlameRanges,
+  normalizeBlameCommitMessage,
+  revisionLabel,
+  sliceFileBlameLines
 } from "./blameFormat";
 import {
   blameAuthorBackgroundOpacity,
@@ -82,14 +85,22 @@ function formatDate(value?: string): string {
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
 }
 
-function hoverText(line: SvnBlameLine, log?: string): string {
-  const parts = [`r${line.revision}`];
+export function blameHoverMarkdown(
+  line: SvnBlameLine,
+  log?: string
+): MarkdownString {
+  const md = new MarkdownString();
+  const parts = [revisionLabel(line.revision)];
   if (line.author) parts.push(line.author);
   if (line.date) parts.push(formatDate(line.date));
 
-  let text = parts.join(" · ");
-  if (log) text += `\n\n${log}`;
-  return text;
+  md.appendText(parts.join(" · "));
+  const message = normalizeBlameCommitMessage(log);
+  if (message) {
+    md.appendMarkdown("\n\n");
+    md.appendText(message);
+  }
+  return md;
 }
 
 export function fileBlameHoverMarkdown(
@@ -105,9 +116,10 @@ export function fileBlameHoverMarkdown(
     md.appendText(formatDate(line.date));
   }
   md.appendMarkdown(" · `" + revisionLabel(line.revision) + "`");
-  if (log) {
+  const message = normalizeBlameCommitMessage(log);
+  if (message) {
     md.appendMarkdown("\n\n");
-    md.appendText(log);
+    md.appendText(message);
   }
   return md;
 }
@@ -238,7 +250,7 @@ export class BlameDecorations implements Disposable {
           const msg = typeof cached === "string" ? cached : cached?.msg;
           return {
             range: new Range(line.line - 1, 0, line.line - 1, 0),
-            hoverMessage: hoverText(line, msg)
+            hoverMessage: blameHoverMarkdown(line, msg)
           };
         })
       );
@@ -271,17 +283,27 @@ export class BlameDecorations implements Disposable {
     lines: readonly SvnBlameLine[],
     renderAll: boolean,
     authorColors?: BlameAuthorColorMap,
-    renderColumn = true
+    renderColumn = true,
+    viewportRanges?: readonly FileBlameViewportRange[]
   ): void {
-    const viewport = renderAll
+    const resolvedViewport = renderAll
       ? undefined
-      : fileBlameViewportRange(editor.visibleRanges, editor.document.lineCount);
-    if (!renderAll && !viewport) {
+      : (viewportRanges ??
+        fileBlameViewportRanges(
+          editor.visibleRanges,
+          editor.document.lineCount
+        ));
+    if (!renderAll && resolvedViewport!.length === 0) {
       return;
     }
     if (!renderColumn) {
       this.clearFileBlameColumn();
-      this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
+      this.renderAuthorColorGutter(
+        editor,
+        lines,
+        authorColors,
+        resolvedViewport
+      );
       return;
     }
     const config = workspace.getConfiguration("svn", editor.document.uri);
@@ -295,10 +317,14 @@ export class BlameDecorations implements Disposable {
     const backgroundOpacity = blameAuthorBackgroundOpacity(
       config.get("blame.authorBackgroundOpacity")
     );
-    const entries = buildFileBlameRangeEntries(
+    const targetRanges =
+      resolvedViewport ??
+      (editor.document.lineCount > 0
+        ? [{ from: 0, to: editor.document.lineCount - 1 }]
+        : []);
+    const entries = buildFileBlameEntriesForRanges(
       lines,
-      viewport ? viewport.from : 0,
-      viewport ? viewport.to : editor.document.lineCount - 1,
+      targetRanges,
       authorColors,
       {
         authorSeparator,
@@ -312,6 +338,10 @@ export class BlameDecorations implements Disposable {
     const leaderOptions = new Map<
       string,
       { before: { contentText: string; backgroundColor: string } }
+    >();
+    const followerOptions = new Map<
+      string,
+      { before: { backgroundColor: string } }
     >();
     const leaders: Array<{
       range: Range;
@@ -332,10 +362,12 @@ export class BlameDecorations implements Disposable {
             "transparent")
           : "transparent";
       if (!entry.leader) {
-        followers.push({
-          range,
-          renderOptions: { before: { backgroundColor } }
-        });
+        let renderOptions = followerOptions.get(backgroundColor);
+        if (!renderOptions) {
+          renderOptions = { before: { backgroundColor } };
+          followerOptions.set(backgroundColor, renderOptions);
+        }
+        followers.push({ range, renderOptions });
         continue;
       }
 
@@ -352,14 +384,14 @@ export class BlameDecorations implements Disposable {
 
     editor.setDecorations(this.fileBlameLeader!, leaders);
     editor.setDecorations(this.fileBlameCompact!, followers);
-    this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
+    this.renderAuthorColorGutter(editor, lines, authorColors, resolvedViewport);
   }
 
   public renderAuthorColorGutter(
     editor: TextEditor,
     lines: readonly SvnBlameLine[],
     authorColors?: BlameAuthorColorMap,
-    range?: FileBlameViewportRange
+    ranges?: FileBlameViewportRange | readonly FileBlameViewportRange[]
   ): void {
     if (editor.document.isClosed) return;
 
@@ -377,14 +409,27 @@ export class BlameDecorations implements Disposable {
     }
 
     const byColor = new Map<string, number[]>();
-    for (const line of lines) {
-      const zeroBased = line.line - 1;
-      if (range && (zeroBased < range.from || zeroBased > range.to)) continue;
-      const color = line.author ? authorColors?.get(line.author) : undefined;
-      if (!color) continue;
-      const colorLines = byColor.get(color) ?? [];
-      colorLines.push(line.line);
-      byColor.set(color, colorLines);
+    if (authorColors?.size) {
+      const collect = (slice: readonly SvnBlameLine[]) => {
+        for (const line of slice) {
+          const color = line.author ? authorColors.get(line.author) : undefined;
+          if (!color) continue;
+          const colorLines = byColor.get(color) ?? [];
+          colorLines.push(line.line);
+          byColor.set(color, colorLines);
+        }
+      };
+
+      if (ranges === undefined) {
+        collect(lines);
+      } else {
+        const targetRanges = Array.isArray(ranges)
+          ? mergeFileBlameRanges(ranges)
+          : [ranges as FileBlameViewportRange];
+        for (const range of targetRanges) {
+          collect(sliceFileBlameLines(lines, range.from, range.to));
+        }
+      }
     }
 
     for (const [color, colorLines] of byColor) {
