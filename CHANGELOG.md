@@ -1,3 +1,29 @@
+# [2.26.0](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.0) (2026-12-27)
+
+SVN Blame display & settings overhaul, TortoiseSVN-style SVN/File History search, and historical diff improvements.
+
+### Features
+
+* **SVN Blame UI & Hover** (#10, #15):
+  * Assign File Blame author colors via an adjacency graph so adjacent different authors get distinct colors, and render a pixel-aligned 2px author gutter bar across fractional DPI displays.
+  * Show author and revision labels on every attributed line by default, format active-line inline blame as `author · date · revision`, and shorten email-style authors in compact labels.
+  * Expand inline blame hover into a commit details panel loaded lazily via `svn log --xml -r`, with **Copy Revision** and **Open Full Log** actions, and show a cancellable notification progress bar while loading File Blame (ignoring duplicate toggle clicks).
+  * Add live-refreshable blame settings: `svn.blame.authorSeparator`, `svn.blame.columnWidth`, `svn.blame.compactConsecutiveLines`, `svn.blame.authorBackgroundOpacity`, `svn.blame.authorPalette`, `svn.blame.inline`, and `svn.blame.ignoreWhitespace`.
+* **SVN History & File History Search and Range Loading** (#15):
+  * Add TortoiseSVN-style range loading (closed date presets/custom ranges, closed revision ranges, cancellable **Load All History**, and default `max(Last 1 Day, 500 commits)` on direct search) plus instant multi-token keyword filtering across commit message, author, and revision for both **SVN History** and **File History**.
+  * Flatten the single-repository root wrapper in **SVN History**, lazily fetch commit changed paths on expansion, keep **File History** synced across same-file and cross-file diffs, and resolve true predecessor revisions when opening diffs from filtered File History results.
+* **Open Local File with Line Offset from Historical Diffs** (#15):
+  * Support `svn.openFile` from `tempsvnfs:` and `svn:` historical diffs/revisions with context-window and nearest-anchor line-offset mapping and clear missing-file error messages.
+
+### Bug Fixes
+
+* Register `tempsvnfs:` as read-only so historical diffs and `Open this revision` editors cannot be accidentally edited (#15).
+* Render `svn.log` virtual documents from UTF-8 `svn log --xml` output to fix Windows CP936/GBK garbled dates and non-ASCII text (#15).
+* Fix Windows `file:///` repository drive-letter casing in `PathNormalizer` / `SvnRI` (#15).
+* Sync multi-editor blame lifecycle, tab return, and auto-blame recovery (#11).
+* Escape `@` peg revisions in `getInfo`, `blame`, and `blameLog` targets (#12).
+* Fix large-file File Blame viewport threshold and folded `visibleRanges` rendering (#13).
+
 # [2.25.1](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.25.1) (2026-12-17)
 
 First GitHub release of **SVN for VSCode** (`lin17.svn-for-vscode`).
