@@ -27,7 +27,7 @@ import { ISvnLogEntry } from "./common/types";
 
 export class BlameSession implements Disposable {
   private readonly logs = new Map<string, string>();
-  private readonly authorColors: Map<string, string>;
+  private authorColors: Map<string, string>;
   private readonly decorations = new BlameDecorations();
   private fileBlameRendered = new WeakMap<
     TextEditor,
@@ -52,13 +52,14 @@ export class BlameSession implements Disposable {
     private lines: SvnBlameLine[],
     private fileBlameEnabled = false,
     private blameEnabled = false,
-    fileBlameColumnVisible = true
+    fileBlameColumnVisible = true,
+    authorPalette?: readonly string[]
   ) {
     this.fileBlameColumnVisible = fileBlameColumnVisible;
     for (const line of lines) {
       this.revisions.add(line.revision);
     }
-    this.authorColors = buildBlameAuthorColors(lines);
+    this.authorColors = buildBlameAuthorColors(lines, authorPalette);
   }
 
   public get uniqueRevisionCount(): number {
@@ -79,6 +80,13 @@ export class BlameSession implements Disposable {
     }
 
     this.renderGutter(editor);
+  }
+
+  public updateAuthorPalette(authorPalette?: readonly string[]): void {
+    if (this.disposed) return;
+    this.authorColors = buildBlameAuthorColors(this.lines, authorPalette);
+    this.decorations.clearAuthorGutter();
+    this.fileBlameRendered = new WeakMap();
   }
 
   public refreshDecorations(editor: TextEditor): void {

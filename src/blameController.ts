@@ -18,6 +18,10 @@ import {
 import { SvnCancellationError } from "./svnProcess";
 import { canBlameStatus } from "./blameEligibility";
 import { Status } from "./common/types";
+import {
+  blameAuthorPalette,
+  blameIgnoreWhitespace
+} from "./helpers/settingValues";
 
 interface PendingBlame {
   repository?: Repository;
@@ -95,10 +99,35 @@ export class BlameController implements Disposable {
             this.sessionFor(editor)?.render(editor);
           }
         }
-        if (event.affectsConfiguration("svn.blame.authorSeparator")) {
+        const affectsAuthorPalette = event.affectsConfiguration(
+          "svn.blame.authorPalette"
+        );
+        const affectsDisplay =
+          affectsAuthorPalette ||
+          event.affectsConfiguration("svn.blame.authorSeparator") ||
+          event.affectsConfiguration("svn.blame.columnWidth") ||
+          event.affectsConfiguration("svn.blame.compactConsecutiveLines") ||
+          event.affectsConfiguration("svn.blame.authorBackgroundOpacity") ||
+          event.affectsConfiguration("svn.blame.inline");
+        if (affectsDisplay) {
+          const updatedPaletteSessions = new Set<BlameSession>();
           for (const editor of window.visibleTextEditors) {
-            this.sessionFor(editor)?.refreshDecorations(editor);
+            const session = this.sessionFor(editor);
+            if (!session) continue;
+            if (affectsAuthorPalette && !updatedPaletteSessions.has(session)) {
+              const palette = blameAuthorPalette(
+                workspace
+                  .getConfiguration("svn", editor.document.uri)
+                  .get("blame.authorPalette")
+              );
+              session.updateAuthorPalette(palette);
+              updatedPaletteSessions.add(session);
+            }
+            session.refreshDecorations(editor);
           }
+        }
+        if (event.affectsConfiguration("svn.blame.ignoreWhitespace")) {
+          this.reloadActiveSessions();
         }
         if (event.affectsConfiguration("svn.blame.auto")) {
           void this.onActiveEditor(window.activeTextEditor);
@@ -359,17 +388,31 @@ export class BlameController implements Disposable {
         request.repository = repository;
       }
 
-      const lines = await repository.blame(file, request.controller.signal);
+      const config = workspace.getConfiguration("svn", document.uri);
+      const ignoreWhitespace = blameIgnoreWhitespace(
+        config.get("blame.ignoreWhitespace")
+      );
+      const lines = await repository.blame(
+        file,
+        request.controller.signal,
+        ignoreWhitespace
+      );
       if (!this.isRequestCurrent(file, request, document, documentVersion)) {
         return;
       }
 
+      const authorPalette = blameAuthorPalette(
+        workspace
+          .getConfiguration("svn", document.uri)
+          .get("blame.authorPalette")
+      );
       const session = new BlameSession(
         repository,
         lines,
         request.fileBlame ?? false,
         request.blame ?? false,
-        request.fileBlameColumnVisible ?? true
+        request.fileBlameColumnVisible ?? true,
+        authorPalette
       );
       this.sessions.set(file, session);
       session.render(editor);
@@ -411,6 +454,39 @@ export class BlameController implements Disposable {
 
     if (!event.document.isDirty) {
       this.restartAutoBlame(event.document);
+    }
+  }
+
+  private reloadActiveSessions(): void {
+    const reloaded = new Set<string>();
+    for (const editor of window.visibleTextEditors) {
+      const document = editor.document;
+      if (document.uri.scheme !== "file" || document.isDirty) {
+        continue;
+      }
+      const file = document.uri.fsPath;
+      if (reloaded.has(file)) {
+        continue;
+      }
+      const session = this.sessions.get(file);
+      if (!session) {
+        continue;
+      }
+      const fileBlameEnabled = session.isFileBlameEnabled();
+      const blameEnabled = session.isBlameEnabled();
+      if (!fileBlameEnabled && !blameEnabled) {
+        continue;
+      }
+      const fileBlameColumnVisible = session.isFileBlameColumnVisible();
+      reloaded.add(file);
+      this.clear(file);
+      void this.show(
+        editor,
+        false,
+        fileBlameEnabled,
+        blameEnabled,
+        fileBlameColumnVisible
+      );
     }
   }
 

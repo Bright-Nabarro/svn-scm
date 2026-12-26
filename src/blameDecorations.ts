@@ -13,18 +13,26 @@ import { BlameAuthorColorMap } from "./blameAuthorColors";
 import {
   activeBlameText,
   buildFileBlameRangeEntries,
+  fileBlameAuthorMax,
   fileBlameViewportRange,
   FileBlameViewportRange,
-  FILE_BLAME_COLUMN_WIDTH,
   revisionLabel
 } from "./blameFormat";
-import { blameAuthorSeparator } from "./helpers/settingValues";
+import {
+  blameAuthorBackgroundOpacity,
+  blameAuthorSeparator,
+  blameColumnWidth,
+  blameCompactConsecutiveLines,
+  blameInline,
+  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY
+} from "./helpers/settingValues";
 import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
 export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
 export const FILE_BLAME_AUTHOR_BAR_OPACITY = 0.6;
-export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY = 0.2;
+export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY =
+  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY;
 
 function colorChannels(color: string): [number, number, number] | undefined {
   const match = /^#([0-9a-f]{6})$/i.exec(color);
@@ -106,6 +114,7 @@ export class BlameDecorations implements Disposable {
   private active?: TextEditorDecorationType;
   private fileBlameLeader?: TextEditorDecorationType;
   private fileBlameCompact?: TextEditorDecorationType;
+  private fileBlameColumnWidth?: number;
 
   public renderGutter(
     editor: TextEditor,
@@ -197,20 +206,30 @@ export class BlameDecorations implements Disposable {
       this.renderAuthorColorGutter(editor, lines, authorColors, viewport);
       return;
     }
+    const config = workspace.getConfiguration("svn", editor.document.uri);
+    const columnWidth = blameColumnWidth(config.get("blame.columnWidth"));
     const authorSeparator = blameAuthorSeparator(
-      workspace
-        .getConfiguration("svn", editor.document.uri)
-        .get("blame.authorSeparator")
+      config.get("blame.authorSeparator")
+    );
+    const compactConsecutiveLines = blameCompactConsecutiveLines(
+      config.get("blame.compactConsecutiveLines")
+    );
+    const backgroundOpacity = blameAuthorBackgroundOpacity(
+      config.get("blame.authorBackgroundOpacity")
     );
     const entries = buildFileBlameRangeEntries(
       lines,
       viewport ? viewport.from : 0,
       viewport ? viewport.to : editor.document.lineCount - 1,
       authorColors,
-      authorSeparator
+      {
+        authorSeparator,
+        authorMax: fileBlameAuthorMax(columnWidth),
+        compactConsecutiveLines
+      }
     );
 
-    this.ensureFileBlameTypes();
+    this.ensureFileBlameTypes(columnWidth);
 
     const leaderOptions = new Map<
       string,
@@ -229,12 +248,11 @@ export class BlameDecorations implements Disposable {
 
     for (const entry of entries) {
       const range = new Range(entry.line - 1, 0, entry.line - 1, 0);
-      const backgroundColor = entry.authorColor
-        ? (colorWithAlpha(
-            entry.authorColor,
-            FILE_BLAME_AUTHOR_BACKGROUND_OPACITY
-          ) ?? "transparent")
-        : "transparent";
+      const backgroundColor =
+        entry.authorColor && backgroundOpacity > 0
+          ? (colorWithAlpha(entry.authorColor, backgroundOpacity) ??
+            "transparent")
+          : "transparent";
       if (!entry.leader) {
         followers.push({
           range,
@@ -306,13 +324,14 @@ export class BlameDecorations implements Disposable {
     this.activeAuthorGutterColors.set(editor, new Set(byColor.keys()));
   }
 
-  private ensureFileBlameTypes(): void {
-    if (this.fileBlameLeader) {
+  private ensureFileBlameTypes(columnWidth: number): void {
+    if (this.fileBlameLeader && this.fileBlameColumnWidth === columnWidth) {
       return;
     }
 
+    this.clearFileBlameColumn();
     const before = {
-      width: FILE_BLAME_COLUMN_WIDTH,
+      width: `${columnWidth}ch`,
       margin: "0 1em 0 0",
       color: new ThemeColor("editorCodeLens.foreground")
     };
@@ -320,8 +339,9 @@ export class BlameDecorations implements Disposable {
       before: { ...before }
     });
     this.fileBlameCompact = window.createTextEditorDecorationType({
-      before: { ...before, contentText: " " }
+      before: { ...before, contentText: "\u00a0" }
     });
+    this.fileBlameColumnWidth = columnWidth;
   }
 
   public clearFileBlameColumn(): void {
@@ -329,6 +349,7 @@ export class BlameDecorations implements Disposable {
     this.fileBlameCompact?.dispose();
     this.fileBlameLeader = undefined;
     this.fileBlameCompact = undefined;
+    this.fileBlameColumnWidth = undefined;
   }
 
   public clearFileBlame(): void {
@@ -351,10 +372,14 @@ export class BlameDecorations implements Disposable {
     const zeroBased = line.line - 1;
     if (zeroBased < 0 || zeroBased >= editor.document.lineCount) return;
 
+    const config = workspace.getConfiguration("svn", editor.document.uri);
+    const showInline = blameInline(config.get("blame.inline"));
+    if (!showInline) {
+      return;
+    }
+
     const authorSeparator = blameAuthorSeparator(
-      workspace
-        .getConfiguration("svn", editor.document.uri)
-        .get("blame.authorSeparator")
+      config.get("blame.authorSeparator")
     );
     this.active = window.createTextEditorDecorationType({
       after: {

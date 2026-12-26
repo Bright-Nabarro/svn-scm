@@ -21,7 +21,11 @@ import { sequentialize } from "./decorators";
 import * as encodeUtil from "./encoding";
 import { exists, writeFile, lstat, readdir } from "./fs";
 import { getBranchName } from "./helpers/branch";
-import { logLimit } from "./helpers/settingValues";
+import {
+  BlameIgnoreWhitespace,
+  blameWhitespaceArgs,
+  logLimit
+} from "./helpers/settingValues";
 import { configuration } from "./helpers/configuration";
 import { getTextConflictInputs, parseInfoXml } from "./parser/infoParser";
 import { parseSvnList } from "./parser/listParser";
@@ -182,11 +186,12 @@ export class Repository {
 
   public async blame(
     file: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    ignoreWhitespace: BlameIgnoreWhitespace = "all"
   ): Promise<SvnBlameLine[]> {
     const target = this.removeAbsolutePath(file);
     const result = await this.exec(
-      ["blame", "--xml", "-x", "-w --ignore-eol-style", target],
+      ["blame", "--xml", ...blameWhitespaceArgs(ignoreWhitespace), target],
       { logReason: "blame", signal }
     );
     return parseBlameXml(result.stdout);

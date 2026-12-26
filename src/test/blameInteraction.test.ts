@@ -735,6 +735,118 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("applies columnWidth, compactConsecutiveLines, authorBackgroundOpacity, and inline settings", () => {
+    const created: Array<{
+      options: {
+        before?: { width?: string };
+        after?: { contentText?: string };
+      };
+      disposed: boolean;
+    }> = [];
+    const originalCreate = window.createTextEditorDecorationType;
+    const originalGetConfig = workspace.getConfiguration;
+    const settings: Record<string, unknown> = {
+      "blame.columnWidth": 36,
+      "blame.compactConsecutiveLines": true,
+      "blame.authorBackgroundOpacity": 0,
+      "blame.inline": false
+    };
+    (window as any).createTextEditorDecorationType = (options: unknown) => {
+      const entry = {
+        options: options as {
+          before?: { width?: string };
+          after?: { contentText?: string };
+        },
+        disposed: false
+      };
+      created.push(entry);
+      return {
+        dispose() {
+          entry.disposed = true;
+        }
+      };
+    };
+    (workspace as any).getConfiguration = () => ({
+      get: (key: string, defaultValue?: unknown) =>
+        key in settings ? settings[key] : defaultValue
+    });
+    const decorations = new BlameDecorations();
+    const target = recordingEditor("/blame/all-settings.txt", [0, 1], 2);
+    const lines: SvnBlameLine[] = [
+      {
+        line: 1,
+        revision: "5",
+        author: "alexander.maximilian@core-systems.org",
+        date: "2025-01-02T03:04:05Z"
+      },
+      {
+        line: 2,
+        revision: "5",
+        author: "alexander.maximilian@core-systems.org",
+        date: "2025-01-02T03:04:05Z"
+      }
+    ];
+    const colors = new Map([
+      ["alexander.maximilian@core-systems.org", "#112233"]
+    ]);
+    try {
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      const columnTypes = created.filter(item => item.options.before);
+      assert.equal(columnTypes.length, 2);
+      assert.ok(
+        columnTypes.every(item => item.options.before?.width === "36ch")
+      );
+
+      const rangeItems = target.calls
+        .flatMap(call => call.ranges)
+        .filter(item => !(item instanceof Range))
+        .map(item => {
+          const before = (
+            item as {
+              renderOptions?: {
+                before?: { contentText?: string; backgroundColor?: string };
+              };
+            }
+          ).renderOptions?.before;
+          return {
+            line: item.range!.start.line + 1,
+            contentText: before?.contentText,
+            backgroundColor: before?.backgroundColor
+          };
+        });
+      rangeItems.sort((a, b) => a.line - b.line);
+      assert.equal(rangeItems.length, 2);
+      assert.ok(rangeItems[0].contentText?.startsWith("alexander.maximilian"));
+      assert.strictEqual(rangeItems[1].contentText, undefined);
+      assert.strictEqual(rangeItems[0].backgroundColor, "transparent");
+      assert.strictEqual(rangeItems[1].backgroundColor, "transparent");
+
+      // Changing columnWidth disposes old column decoration types and creates new width.
+      settings["blame.columnWidth"] = 20;
+      decorations.renderFileBlame(target.editor, lines, true, colors);
+      assert.ok(columnTypes.every(item => item.disposed));
+      assert.ok(created.some(item => item.options.before?.width === "20ch"));
+
+      // inline=false suppresses active-line decoration.
+      decorations.renderActive(target.editor, lines[0]);
+      assert.ok(created.every(item => !item.options.after));
+
+      settings["blame.inline"] = true;
+      decorations.renderActive(target.editor, lines[0]);
+      assert.ok(
+        created.some(
+          item =>
+            item.options.after?.contentText ===
+            "  alexander.maximilian · 2025/01/02 · r5"
+        )
+      );
+    } finally {
+      decorations.dispose();
+      (window as any).createTextEditorDecorationType = originalCreate;
+      (workspace as any).getConfiguration = originalGetConfig;
+    }
+  });
+
   test("tracks gutter revisions per editor", () => {
     const first = recordingEditor("/blame/shared.txt", [0]);
     const second = recordingEditor("/blame/shared.txt", [0]);
@@ -1748,6 +1860,61 @@ suite("Blame interaction", () => {
       });
 
       assert.strictEqual(refreshed, 1);
+    });
+
+    test("updates author palette and reloads clean sessions on ignoreWhitespace change", async () => {
+      const target = fullEditor("/blame/config-palette-ws.txt");
+      const file = target.document.uri.fsPath;
+      const whitespaceArgsSeen: Array<string | undefined> = [];
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async (
+          _file: string,
+          _signal?: AbortSignal,
+          ignoreWhitespace?: string
+        ) => {
+          whitespaceArgsSeen.push(ignoreWhitespace);
+          return [{ line: 1, revision: "1", author: "alice" }];
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = target;
+      visibleEditors.push(target);
+
+      const settings: Record<string, unknown> = {
+        "blame.auto": false,
+        "blame.authorPalette": ["#112233", "#445566"],
+        "blame.ignoreWhitespace": "eol"
+      };
+      stub(workspace, "getConfiguration", () => ({
+        get: (key: string, defaultValue?: unknown) =>
+          key in settings ? settings[key] : defaultValue
+      }));
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      const first = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(first);
+      assert.deepStrictEqual(whitespaceArgsSeen, ["eol"]);
+      assert.strictEqual(first.getAuthorColors().get("alice"), "#112233");
+
+      settings["blame.authorPalette"] = ["#AABBCC"];
+      listeners.get("onDidChangeConfiguration")!({
+        affectsConfiguration: (section: string) =>
+          section === "svn.blame.authorPalette"
+      });
+      assert.strictEqual(first.getAuthorColors().get("alice"), "#AABBCC");
+
+      settings["blame.ignoreWhitespace"] = "none";
+      listeners.get("onDidChangeConfiguration")!({
+        affectsConfiguration: (section: string) =>
+          section === "svn.blame.ignoreWhitespace"
+      });
+      const second = await waitForReplacementSession(file, first);
+      assert.ok(second);
+      assert.deepStrictEqual(whitespaceArgsSeen, ["eol", "none"]);
+      assert.strictEqual(second.isFileBlameEnabled(), true);
     });
   });
 });

@@ -157,6 +157,12 @@ validation, and settings that require a refresh or reload.
 | `svn.blame.auto` | Automatically show SVN blame when opening a versioned file | `false` |
 | `svn.blame.gutter` | Show revision indicators in the editor gutter while SVN blame is active | `true` |
 | `svn.blame.authorSeparator` | Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name) | `"@"` |
+| `svn.blame.columnWidth` | Fixed width (in characters) of the left-side file blame column; author truncation adjusts automatically to keep revisions aligned | `26` |
+| `svn.blame.compactConsecutiveLines` | Compact consecutive lines from the same revision in the file blame column so only the first line of each block displays the label | `false` |
+| `svn.blame.authorBackgroundOpacity` | Opacity (0 to 1) of the author color background in the file blame column; set to 0 to hide row backgrounds while keeping the author gutter bar | `0.2` |
+| `svn.blame.authorPalette` | Custom list of 6-digit hex colors (for example #4D8BFF) for blame author colors; leave empty to use the built-in palette | `[]` |
+| `svn.blame.inline` | Show inline blame annotation (author, date, revision) at the end of the active line while SVN blame is active | `true` |
+| `svn.blame.ignoreWhitespace` | Whitespace handling passed to svn blame Allowed values: `"all"`, `"eol"`, `"none"`. | `"all"` |
 <!--end-settings-->
 
 ## Limitations

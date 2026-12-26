@@ -1,9 +1,12 @@
 import { BlameAuthorColorMap } from "./blameAuthorColors";
-import { DEFAULT_BLAME_AUTHOR_SEPARATOR } from "./helpers/settingValues";
+import {
+  DEFAULT_BLAME_AUTHOR_SEPARATOR,
+  DEFAULT_BLAME_COLUMN_WIDTH
+} from "./helpers/settingValues";
 import { SvnBlameLine } from "./parser/blameParser";
 
-/** Width of the left-side file blame column, in editor character units. */
-export const FILE_BLAME_COLUMN_WIDTH = "26ch";
+/** Default width of the left-side file blame column, in editor character units. */
+export const FILE_BLAME_COLUMN_WIDTH = `${DEFAULT_BLAME_COLUMN_WIDTH}ch`;
 
 /** Files at or below this line count are rendered in full. */
 export const FILE_BLAME_FULL_RENDER_LINE_LIMIT = 10000;
@@ -24,10 +27,27 @@ export interface FileBlameViewportRange {
   to: number;
 }
 
-/** Author names are truncated and padded to this width for alignment. */
+/** Author names are truncated and padded to this width for default alignment. */
 export const FILE_BLAME_AUTHOR_MAX = 15;
 
+const FILE_BLAME_REVISION_RESERVE =
+  DEFAULT_BLAME_COLUMN_WIDTH - FILE_BLAME_AUTHOR_MAX;
+const FILE_BLAME_MIN_AUTHOR_MAX = 4;
+
 const FILE_BLAME_PLACEHOLDER = "\u00a0";
+
+export interface FileBlameFormatOptions {
+  authorSeparator?: string;
+  authorMax?: number;
+  compactConsecutiveLines?: boolean;
+}
+
+export function fileBlameAuthorMax(columnWidth: number): number {
+  return Math.max(
+    FILE_BLAME_MIN_AUTHOR_MAX,
+    columnWidth - FILE_BLAME_REVISION_RESERVE
+  );
+}
 
 export interface FileBlameEntry {
   line: number;
@@ -112,16 +132,32 @@ function truncate(value: string, max: number): string {
     : `${value.slice(0, Math.max(0, max - 1))}…`;
 }
 
+function normalizeFormatOptions(
+  options?: string | FileBlameFormatOptions
+): Required<FileBlameFormatOptions> {
+  if (typeof options === "string") {
+    return {
+      authorSeparator: options,
+      authorMax: FILE_BLAME_AUTHOR_MAX,
+      compactConsecutiveLines: false
+    };
+  }
+  return {
+    authorSeparator: options?.authorSeparator ?? DEFAULT_BLAME_AUTHOR_SEPARATOR,
+    authorMax: options?.authorMax ?? FILE_BLAME_AUTHOR_MAX,
+    compactConsecutiveLines: options?.compactConsecutiveLines ?? false
+  };
+}
+
 export function fileBlameText(
   line: SvnBlameLine,
-  authorSeparator: string = DEFAULT_BLAME_AUTHOR_SEPARATOR
+  options?: string | FileBlameFormatOptions
 ): string {
+  const { authorSeparator, authorMax } = normalizeFormatOptions(options);
   const formattedAuthor = formatBlameAuthor(line.author, authorSeparator);
   const author = (
-    formattedAuthor
-      ? truncate(formattedAuthor, FILE_BLAME_AUTHOR_MAX)
-      : "unknown"
-  ).padEnd(FILE_BLAME_AUTHOR_MAX, FILE_BLAME_PLACEHOLDER);
+    formattedAuthor ? truncate(formattedAuthor, authorMax) : "unknown"
+  ).padEnd(authorMax, FILE_BLAME_PLACEHOLDER);
   const revision = revisionLabel(line.revision);
 
   return `${author} ${revision}`;
@@ -137,14 +173,16 @@ export function buildFileBlameRangeEntries(
   from: number,
   to: number,
   authorColors?: BlameAuthorColorMap,
-  authorSeparator: string = DEFAULT_BLAME_AUTHOR_SEPARATOR
+  options?: string | FileBlameFormatOptions
 ): FileBlameEntry[] {
   if (to < from) {
     return [];
   }
 
+  const resolved = normalizeFormatOptions(options);
   const attributed = sliceFileBlameLines(lines, from, to);
   const entries: FileBlameEntry[] = [];
+  let previousRevision: string | undefined;
   let index = 0;
 
   for (let zeroBased = from; zeroBased <= to; zeroBased++) {
@@ -159,13 +197,16 @@ export function buildFileBlameRangeEntries(
         text: FILE_BLAME_PLACEHOLDER,
         leader: false
       });
+      previousRevision = undefined;
       continue;
     }
 
+    const leader =
+      !resolved.compactConsecutiveLines || previousRevision !== blame.revision;
     const entry: FileBlameEntry = {
       line: zeroBased + 1,
-      text: fileBlameText(blame, authorSeparator),
-      leader: true
+      text: leader ? fileBlameText(blame, resolved) : FILE_BLAME_PLACEHOLDER,
+      leader
     };
     const authorColor = blame.author
       ? authorColors?.get(blame.author)
@@ -174,6 +215,7 @@ export function buildFileBlameRangeEntries(
       entry.authorColor = authorColor;
     }
     entries.push(entry);
+    previousRevision = blame.revision;
   }
 
   return entries;

@@ -1,8 +1,17 @@
 import * as assert from "assert";
 import {
+  blameAuthorBackgroundOpacity,
+  blameAuthorPalette,
   blameAuthorSeparator,
+  blameColumnWidth,
+  blameCompactConsecutiveLines,
+  blameIgnoreWhitespace,
+  blameInline,
+  blameWhitespaceArgs,
   boundedInteger,
+  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY,
   DEFAULT_BLAME_AUTHOR_SEPARATOR,
+  DEFAULT_BLAME_COLUMN_WIDTH,
   logLimit,
   matchLayout,
   remoteIntervalSeconds
@@ -57,5 +66,54 @@ suite("Setting runtime validation", () => {
     assert.strictEqual(blameAuthorSeparator(""), "");
     assert.strictEqual(blameAuthorSeparator("@"), "@");
     assert.strictEqual(blameAuthorSeparator("."), ".");
+  });
+  test("blame display and whitespace settings enforce safe bounds and defaults", () => {
+    for (const value of [11, 81, 20.5, "26", null, undefined, NaN]) {
+      assert.strictEqual(blameColumnWidth(value), DEFAULT_BLAME_COLUMN_WIDTH);
+    }
+    assert.strictEqual(blameColumnWidth(12), 12);
+    assert.strictEqual(blameColumnWidth(40), 40);
+    assert.strictEqual(blameColumnWidth(80), 80);
+
+    assert.strictEqual(blameCompactConsecutiveLines(true), true);
+    assert.strictEqual(blameCompactConsecutiveLines(false), false);
+    assert.strictEqual(blameCompactConsecutiveLines("true"), false);
+
+    assert.strictEqual(blameInline(true), true);
+    assert.strictEqual(blameInline(false), false);
+    assert.strictEqual(blameInline(undefined), true);
+    assert.strictEqual(blameInline("false"), true);
+
+    for (const value of [-0.1, 1.1, NaN, Infinity, "0.2", null, undefined]) {
+      assert.strictEqual(
+        blameAuthorBackgroundOpacity(value),
+        DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY
+      );
+    }
+    assert.strictEqual(blameAuthorBackgroundOpacity(0), 0);
+    assert.strictEqual(blameAuthorBackgroundOpacity(0.5), 0.5);
+    assert.strictEqual(blameAuthorBackgroundOpacity(1), 1);
+
+    assert.strictEqual(blameAuthorPalette(null), undefined);
+    assert.strictEqual(blameAuthorPalette([]), undefined);
+    assert.strictEqual(blameAuthorPalette(["red", "#fff", 123]), undefined);
+    assert.deepStrictEqual(
+      blameAuthorPalette([" #112233 ", "bad", "#aabbcc"]),
+      ["#112233", "#aabbcc"]
+    );
+
+    assert.strictEqual(blameIgnoreWhitespace("all"), "all");
+    assert.strictEqual(blameIgnoreWhitespace("eol"), "eol");
+    assert.strictEqual(blameIgnoreWhitespace("none"), "none");
+    assert.strictEqual(blameIgnoreWhitespace("invalid"), "all");
+    assert.deepStrictEqual(blameWhitespaceArgs("all"), [
+      "-x",
+      "-w --ignore-eol-style"
+    ]);
+    assert.deepStrictEqual(blameWhitespaceArgs("eol"), [
+      "-x",
+      "--ignore-eol-style"
+    ]);
+    assert.deepStrictEqual(blameWhitespaceArgs("none"), []);
   });
 });

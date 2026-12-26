@@ -1438,6 +1438,59 @@
                     "description": "Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name)",
                     "default": "@",
                     "scope": "resource"
+                },
+                "svn.blame.columnWidth": {
+                    "type": "integer",
+                    "description": "Fixed width (in characters) of the left-side file blame column; author truncation adjusts automatically to keep revisions aligned",
+                    "default": 26,
+                    "minimum": 12,
+                    "maximum": 80,
+                    "scope": "resource"
+                },
+                "svn.blame.compactConsecutiveLines": {
+                    "type": "boolean",
+                    "description": "Compact consecutive lines from the same revision in the file blame column so only the first line of each block displays the label",
+                    "default": false,
+                    "scope": "resource"
+                },
+                "svn.blame.authorBackgroundOpacity": {
+                    "type": "number",
+                    "description": "Opacity (0 to 1) of the author color background in the file blame column; set to 0 to hide row backgrounds while keeping the author gutter bar",
+                    "default": 0.2,
+                    "minimum": 0,
+                    "maximum": 1,
+                    "scope": "resource"
+                },
+                "svn.blame.authorPalette": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    },
+                    "description": "Custom list of 6-digit hex colors (for example #4D8BFF) for blame author colors; leave empty to use the built-in palette",
+                    "default": [],
+                    "scope": "resource"
+                },
+                "svn.blame.inline": {
+                    "type": "boolean",
+                    "description": "Show inline blame annotation (author, date, revision) at the end of the active line while SVN blame is active",
+                    "default": true,
+                    "scope": "resource"
+                },
+                "svn.blame.ignoreWhitespace": {
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "eol",
+                        "none"
+                    ],
+                    "enumDescriptions": [
+                        "Ignore all whitespace and end-of-line changes (-x \"-w --ignore-eol-style\")",
+                        "Ignore only end-of-line style changes (-x \"--ignore-eol-style\")",
+                        "Do not ignore whitespace changes"
+                    ],
+                    "description": "Whitespace handling passed to svn blame",
+                    "default": "all",
+                    "scope": "resource"
                 }
             }
         },

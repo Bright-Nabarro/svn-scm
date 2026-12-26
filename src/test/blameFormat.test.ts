@@ -2,6 +2,7 @@ import * as assert from "assert";
 import {
   activeBlameText,
   buildFileBlameRangeEntries,
+  fileBlameAuthorMax,
   fileBlameVisibleRange,
   fileBlameText,
   fileBlameViewportRange,
@@ -129,6 +130,60 @@ suite("file blame formatting", () => {
     assert.strictEqual(
       customEntries[0].text,
       `${"zhang".padEnd(FILE_BLAME_AUTHOR_MAX, "\u00a0")} r42`
+    );
+  });
+
+  test("scales author truncation width from file blame column width", () => {
+    assert.strictEqual(fileBlameAuthorMax(26), FILE_BLAME_AUTHOR_MAX);
+    assert.strictEqual(fileBlameAuthorMax(40), 29);
+    assert.strictEqual(fileBlameAuthorMax(12), 4);
+
+    const wide = fileBlameText(
+      {
+        line: 1,
+        revision: "9",
+        author: "alexander.maximilian@core-systems.org"
+      },
+      { authorMax: fileBlameAuthorMax(40) }
+    );
+    assert.strictEqual(
+      wide,
+      `${"alexander.maximilian".padEnd(29, "\u00a0")} r9`
+    );
+  });
+
+  test("compacts consecutive same-revision lines when compactConsecutiveLines is enabled", () => {
+    const authorColors = new Map([["alice", "#alice"]]);
+    const entries = buildFileBlameRangeEntries(
+      [
+        { line: 1, revision: "1", author: "alice" },
+        { line: 2, revision: "1", author: "alice" },
+        { line: 4, revision: "1", author: "alice" }
+      ],
+      0,
+      3,
+      authorColors,
+      { compactConsecutiveLines: true }
+    );
+
+    const expectedLabel = fileBlameText({
+      line: 1,
+      revision: "1",
+      author: "alice"
+    });
+    assert.deepStrictEqual(
+      entries.map(entry => [
+        entry.line,
+        entry.leader,
+        entry.text,
+        entry.authorColor
+      ]),
+      [
+        [1, true, expectedLabel, "#alice"],
+        [2, false, "\u00a0", "#alice"],
+        [3, false, "\u00a0", undefined],
+        [4, true, expectedLabel, "#alice"]
+      ]
     );
   });
 

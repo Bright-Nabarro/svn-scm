@@ -1,4 +1,7 @@
-import { remoteIntervalSeconds } from "./helpers/settingValues";
+import {
+  BlameIgnoreWhitespace,
+  remoteIntervalSeconds
+} from "./helpers/settingValues";
 import * as path from "path";
 import { clearInterval, setInterval } from "timers";
 import {
@@ -232,10 +235,14 @@ export class Repository implements IRemoteRepository {
     return Uri.parse(this.repository.info.url);
   }
 
-  public blame(file: string, signal?: AbortSignal): Promise<SvnBlameLine[]> {
+  public blame(
+    file: string,
+    signal?: AbortSignal,
+    ignoreWhitespace: BlameIgnoreWhitespace = "all"
+  ): Promise<SvnBlameLine[]> {
     return this.run(
       Operation.Log,
-      () => this.repository.blame(file, signal),
+      () => this.repository.blame(file, signal, ignoreWhitespace),
       false,
       signal
     );
