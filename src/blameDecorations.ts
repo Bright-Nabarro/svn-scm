@@ -30,7 +30,6 @@ import { ISvnLogEntry } from "./common/types";
 import { SvnBlameLine } from "./parser/blameParser";
 
 const VIEWPORT_BUFFER = 200;
-const ACTIVE_BLAME_MAX_CHANGED_FILES = 10;
 const BLAME_HOVER_COMMANDS = [
   "svn.blame.copyRevision",
   "svn.blame.openRevisionLog"
@@ -155,23 +154,6 @@ export function activeBlameHoverMarkdown(
       appendMultilineText(md, message);
     } else {
       md.appendMarkdown("*(no commit message)*");
-    }
-
-    const paths = context.log.paths ?? [];
-    if (paths.length > 0) {
-      md.appendMarkdown(
-        `\n\n---\n\n$(files) **Changed Files (${paths.length})**\n`
-      );
-      const visible = paths.slice(0, ACTIVE_BLAME_MAX_CHANGED_FILES);
-      for (const entry of visible) {
-        md.appendMarkdown(`\n- \`${entry.action || "M"}\` `);
-        md.appendText(entry._);
-      }
-      if (paths.length > visible.length) {
-        md.appendMarkdown(
-          `\n- *… and ${paths.length - visible.length} more file(s)*`
-        );
-      }
     }
   } else if (context.loading && isCommitted) {
     md.appendMarkdown("\n\n---\n\n$(loading~spin) *Loading commit details…*");

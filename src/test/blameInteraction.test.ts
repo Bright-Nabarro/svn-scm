@@ -717,9 +717,7 @@ suite("Blame interaction", () => {
     assert.match(expandedMd.value, /`r2755`/);
     assert.match(expandedMd.value, /feat\\\(auth\\\):.*harden.*token.*check/);
     assert.match(expandedMd.value, /Reviewed-by:.*alice/);
-    assert.match(expandedMd.value, /Changed Files \(12\)/);
-    assert.match(expandedMd.value, /`A` \/trunk\/src\/file-0\.ts/);
-    assert.match(expandedMd.value, /and 2 more file\(s\)/);
+    assert.doesNotMatch(expandedMd.value, /Changed Files/);
     assert.match(expandedMd.value, /command:svn\.blame\.copyRevision/);
     assert.match(expandedMd.value, /command:svn\.blame\.openRevisionLog/);
     assert.deepStrictEqual(expandedMd.isTrusted, {

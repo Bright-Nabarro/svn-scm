@@ -612,7 +612,7 @@ suite("Svn Repository Tests", () => {
     await repository.rename("test.php", "tester.php");
   });
 
-  test("blameLog queries verbose XML log for numeric revisions and skips non-numeric ones", async () => {
+  test("blameLog queries XML log without verbose file list for numeric revisions and skips non-numeric ones", async () => {
     svn = new Svn(options);
     const repository = await new Repository(
       svn,
@@ -631,9 +631,6 @@ suite("Svn Repository Tests", () => {
   <logentry revision="42">
     <author>alice@example.com</author>
     <date>2025-01-02T03:04:05.000000Z</date>
-    <paths>
-      <path action="M" kind="file">/trunk/src/app.ts</path>
-    </paths>
     <msg>fix(app): preserve details</msg>
   </logentry>
 </log>`
@@ -648,16 +645,9 @@ suite("Svn Repository Tests", () => {
 
     const entry = await repository.blameLog("/tmp/wc/src/app.ts", "42");
     assert.strictEqual(calls.length, 1);
-    assert.deepStrictEqual(calls[0].slice(0, 5), [
-      "log",
-      "--xml",
-      "-v",
-      "-r",
-      "42"
-    ]);
+    assert.deepStrictEqual(calls[0].slice(0, 4), ["log", "--xml", "-r", "42"]);
+    assert.strictEqual(calls[0].includes("-v"), false);
     assert.strictEqual(entry?.revision, "42");
     assert.strictEqual(entry?.msg, "fix(app): preserve details");
-    assert.strictEqual(entry?.paths.length, 1);
-    assert.strictEqual(entry?.paths[0]._, "/trunk/src/app.ts");
   });
 });
