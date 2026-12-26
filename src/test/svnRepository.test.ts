@@ -650,4 +650,43 @@ suite("Svn Repository Tests", () => {
     assert.strictEqual(entry?.revision, "42");
     assert.strictEqual(entry?.msg, "fix(app): preserve details");
   });
+
+  test("plainLogByRevisionBuffer renders UTF-8 log with changed paths from XML output", async () => {
+    svn = new Svn(options);
+    const repository = await new Repository(
+      svn,
+      "/tmp/wc",
+      "/tmp/wc",
+      ConstructorPolicy.LateInit
+    );
+    const calls: string[][] = [];
+    repository.exec = async (args: string[]) => {
+      calls.push(args);
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: `<?xml version="1.0" encoding="UTF-8"?>
+<log>
+  <logentry revision="3085">
+    <author>alice.chen@cloud-eng.dev</author>
+    <date>2022-10-05T09:30:57.000000Z</date>
+    <paths>
+      <path action="M" kind="file">/trunk/src/services/authService.ts</path>
+    </paths>
+    <msg>feat(auth): 支持中文提交日志无乱码</msg>
+  </logentry>
+</log>`
+      };
+    };
+
+    const buffer = await repository.plainLogByRevisionBuffer(3085);
+    const text = buffer.toString("utf8");
+    assert.deepStrictEqual(calls[0], ["log", "--xml", "-v", "-r", "3085"]);
+    assert.ok(text.includes("r3085 | alice.chen@cloud-eng.dev |"));
+    assert.ok(
+      text.includes("Changed paths:\n   M /trunk/src/services/authService.ts")
+    );
+    assert.ok(text.includes("feat(auth): 支持中文提交日志无乱码"));
+    assert.strictEqual(text.includes("\uFFFD"), false);
+  });
 });

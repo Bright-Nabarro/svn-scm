@@ -30,7 +30,7 @@ import { configuration } from "./helpers/configuration";
 import { getTextConflictInputs, parseInfoXml } from "./parser/infoParser";
 import { parseSvnList } from "./parser/listParser";
 import { parseSvnPropertyValue } from "./parser/propertyParser";
-import { parseSvnLog } from "./parser/logParser";
+import { formatSvnLogEntries, parseSvnLog } from "./parser/logParser";
 import { parseStatusXml } from "./parser/statusParser";
 import { Svn, BufferResult, svnErrorCodes } from "./svn";
 import SvnError from "./svnError";
@@ -821,15 +821,17 @@ export class Repository {
 
   public async plainLogBuffer(): Promise<Buffer> {
     const logLength = String(logLimit(configuration.get("log.length")));
-    const result = await this.execBuffer([
+    const result = await this.exec([
       "log",
+      "--xml",
       "-r",
       "HEAD:1",
       "--limit",
       logLength
     ]);
 
-    return result.stdout;
+    const entries = await parseSvnLog(result.stdout);
+    return Buffer.from(formatSvnLogEntries(entries), "utf8");
   }
 
   public async plainLogByRevision(revision: number) {
@@ -838,10 +840,17 @@ export class Repository {
     return result.stdout;
   }
 
-  public async plainLogByRevisionBuffer(revision: number) {
-    const result = await this.execBuffer(["log", "-r", revision.toString()]);
+  public async plainLogByRevisionBuffer(revision: number): Promise<Buffer> {
+    const result = await this.exec([
+      "log",
+      "--xml",
+      "-v",
+      "-r",
+      revision.toString()
+    ]);
 
-    return result.stdout;
+    const entries = await parseSvnLog(result.stdout);
+    return Buffer.from(formatSvnLogEntries(entries), "utf8");
   }
 
   public async plainLogByText(search: string, options: ICpOptions = {}) {
