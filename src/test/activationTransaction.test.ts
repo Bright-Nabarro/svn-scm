@@ -167,6 +167,18 @@ suite("Activation transaction", () => {
       views.set(name, view);
       return resource;
     });
+    stub(
+      window,
+      "createTreeView",
+      (name: string, options: { treeDataProvider: unknown }) => {
+        const resource = acquire(`view:${name}`);
+        views.set(name, options.treeDataProvider);
+        return {
+          dispose: () => resource.dispose(),
+          reveal: async () => undefined
+        };
+      }
+    );
     stub(window, "onDidChangeActiveTextEditor", () =>
       acquire(`editor:${++editorListeners}`)
     );

@@ -322,6 +322,11 @@ export interface ISvnLogEntry {
   paths: ISvnLogEntryPath[];
 }
 
+export interface ISvnLogOptions {
+  readonly verbose?: boolean;
+  readonly signal?: AbortSignal;
+}
+
 export enum SvnDepth {
   empty = "only the target itself",
   files = "the target and any immediate file children thereof",

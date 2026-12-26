@@ -9,6 +9,7 @@ import {
   IFileStatus,
   ISvnInfo,
   ISvnLogEntry,
+  ISvnLogOptions,
   Status,
   SvnDepth,
   ISvnPathChange,
@@ -872,20 +873,23 @@ export class Repository {
     rfrom: string,
     rto: string,
     limit: number,
-    target?: string
+    target?: string,
+    options?: ISvnLogOptions
   ): Promise<ISvnLogEntry[]> {
-    const args = [
-      "log",
-      "-r",
-      `${rfrom}:${rto}`,
-      `--limit=${limit}`,
-      "--xml",
-      "-v"
-    ];
+    const args = ["log", "-r", `${rfrom}:${rto}`];
+    if (limit > 0) {
+      args.push(`--limit=${limit}`);
+    }
+    args.push("--xml");
+    if (options?.verbose !== false) {
+      args.push("-v");
+    }
     if (target !== undefined) {
       args.push(fixPegRevision(target));
     }
-    const result = await this.exec(args);
+    const result = await this.exec(args, {
+      signal: options?.signal
+    });
 
     return parseSvnLog(result.stdout);
   }

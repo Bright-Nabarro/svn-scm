@@ -343,6 +343,30 @@
                 "title": "Copy message"
             },
             {
+                "command": "svn.repolog.filter",
+                "category": "SVN",
+                "title": "Search History",
+                "icon": "$(search)"
+            },
+            {
+                "command": "svn.repolog.selectRange",
+                "category": "SVN",
+                "title": "Select History Range",
+                "icon": "$(calendar)"
+            },
+            {
+                "command": "svn.repolog.loadAll",
+                "category": "SVN",
+                "title": "Load All History",
+                "icon": "$(cloud-download)"
+            },
+            {
+                "command": "svn.repolog.clearFilter",
+                "category": "SVN",
+                "title": "Clear History Filter",
+                "icon": "$(clear-all)"
+            },
+            {
                 "command": "svn.repolog.copyrevision",
                 "category": "SVN",
                 "title": "Copy revision number"
@@ -624,11 +648,23 @@
                     "when": "false"
                 },
                 {
+                    "command": "svn.repolog.clearFilter",
+                    "when": "false"
+                },
+                {
                     "command": "svn.repolog.copymsg",
                     "when": "false"
                 },
                 {
                     "command": "svn.repolog.copyrevision",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.repolog.filter",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.repolog.loadAll",
                     "when": "false"
                 },
                 {
@@ -645,6 +681,10 @@
                 },
                 {
                     "command": "svn.repolog.refresh",
+                    "when": "false"
+                },
+                {
+                    "command": "svn.repolog.selectRange",
                     "when": "false"
                 },
                 {
@@ -723,14 +763,29 @@
                     "group": "navigation"
                 },
                 {
+                    "command": "svn.repolog.filter",
+                    "when": "view == repolog",
+                    "group": "navigation@1"
+                },
+                {
+                    "command": "svn.repolog.selectRange",
+                    "when": "view == repolog",
+                    "group": "navigation@2"
+                },
+                {
+                    "command": "svn.repolog.clearFilter",
+                    "when": "view == repolog && svn.repolog.filtered",
+                    "group": "navigation@3"
+                },
+                {
                     "command": "svn.repolog.refresh",
                     "when": "view == repolog",
-                    "group": "navigation"
+                    "group": "navigation@4"
                 },
                 {
                     "command": "svn.repolog.addrepolike",
                     "when": "view == repolog",
-                    "group": "navigation"
+                    "group": "navigation@5"
                 },
                 {
                     "command": "svn.itemlog.refresh",

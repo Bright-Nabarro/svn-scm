@@ -18,6 +18,7 @@ import { configuration } from "../helpers/configuration";
 import { IRemoteRepository } from "../remoteRepository";
 import { SvnRI } from "../svnRI";
 import { tempSvnFs } from "../temp_svn_fs";
+import { IHistoryRange, matchesRange } from "./historyFilter";
 
 dayjs.extend(relativeTime);
 
@@ -36,6 +37,11 @@ export class SvnPath {
   }
 }
 
+export interface IHistoryRangeCache {
+  readonly range: IHistoryRange;
+  entries: ISvnLogEntry[];
+}
+
 export interface ICachedLog {
   entries: ISvnLogEntry[];
   // Uri of svn repository
@@ -48,6 +54,129 @@ export interface ICachedLog {
     readonly userAdded?: boolean;
   };
   order: number;
+  rangeCache?: IHistoryRangeCache;
+}
+
+const loadedCommitPaths = new WeakSet<ISvnLogEntry>();
+
+export function markCommitPathsLoaded(entries: readonly ISvnLogEntry[]): void {
+  for (const entry of entries) {
+    loadedCommitPaths.add(entry);
+  }
+}
+
+export function isEmptyRangeSvnError(error: unknown): boolean {
+  if (!error || typeof error !== "object") {
+    return false;
+  }
+  const err = error as {
+    svnErrorCode?: string;
+    stderr?: string;
+    stderrFormated?: string;
+    message?: string;
+  };
+  const code = err.svnErrorCode ?? "";
+  if (code === "E195012" || code === "E160006") {
+    return true;
+  }
+  const text = `${err.stderrFormated ?? ""}\n${err.stderr ?? ""}\n${err.message ?? ""}`;
+  return /E195012|E160006|Unable to find repository location|No such revision/i.test(
+    text
+  );
+}
+
+export async function fetchRangeEntries(
+  cached: ICachedLog,
+  range: IHistoryRange,
+  options?: { readonly signal?: AbortSignal; readonly verbose?: boolean }
+): Promise<ISvnLogEntry[]> {
+  const target = cached.svnTarget.toString(true);
+  const logOptions = {
+    verbose: options?.verbose ?? false,
+    signal: options?.signal
+  };
+
+  let rawEntries: ISvnLogEntry[];
+  try {
+    if (range.kind === "date") {
+      rawEntries = await cached.repo.log(
+        range.svnFrom,
+        range.svnTo,
+        0,
+        target,
+        logOptions
+      );
+    } else if (range.kind === "revision") {
+      try {
+        rawEntries = await cached.repo.log(
+          String(range.maxRevision),
+          String(range.minRevision),
+          0,
+          target,
+          logOptions
+        );
+      } catch (error) {
+        if (!isEmptyRangeSvnError(error)) {
+          throw error;
+        }
+        // maxRevision may exceed HEAD; retry from HEAD down to minRevision.
+        try {
+          rawEntries = await cached.repo.log(
+            "HEAD",
+            String(range.minRevision),
+            0,
+            target,
+            logOptions
+          );
+        } catch (retryError) {
+          if (isEmptyRangeSvnError(retryError)) {
+            rawEntries = [];
+          } else {
+            throw retryError;
+          }
+        }
+      }
+    } else {
+      rawEntries = await cached.repo.log(
+        cached.persisted.commitFrom || "HEAD",
+        "1",
+        0,
+        target,
+        logOptions
+      );
+    }
+  } catch (error) {
+    if (isEmptyRangeSvnError(error)) {
+      rawEntries = [];
+    } else {
+      throw error;
+    }
+  }
+
+  if (logOptions.verbose) {
+    markCommitPathsLoaded(rawEntries);
+  }
+
+  return rawEntries.filter(entry => matchesRange(entry, range));
+}
+
+export async function ensureCommitPaths(
+  cached: ICachedLog,
+  commit: ISvnLogEntry
+): Promise<ISvnLogEntryPath[]> {
+  if (commit.paths.length > 0 || loadedCommitPaths.has(commit)) {
+    return commit.paths;
+  }
+  const fetched = await cached.repo.log(
+    commit.revision,
+    commit.revision,
+    1,
+    cached.svnTarget.toString(true),
+    { verbose: true }
+  );
+  commit.paths = fetched[0]?.paths ?? [];
+  loadedCommitPaths.add(commit);
+  return commit.paths;
 }
 
 type TreeItemData = ISvnLogEntry | ISvnLogEntryPath | SvnPath | TreeItem;
@@ -180,6 +309,7 @@ export async function fetchMore(cached: ICachedLog) {
     limit,
     cached.svnTarget.toString(true)
   );
+  markCommitPathsLoaded(moreCommits);
   if (!needFetch(entries, moreCommits, limit)) {
     cached.isComplete = true;
   }
