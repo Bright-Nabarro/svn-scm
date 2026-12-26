@@ -80,7 +80,8 @@ export class TempSvnFs implements FileSystemProvider, Disposable {
       this._disposables,
       () =>
         workspace.registerFileSystemProvider("tempsvnfs", this, {
-          isCaseSensitive: true
+          isCaseSensitive: true,
+          isReadonly: true
         }),
       () =>
         workspace.onDidCloseTextDocument(event => {
