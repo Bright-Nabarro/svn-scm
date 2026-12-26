@@ -25,13 +25,13 @@ export async function promptHistoryKeyword(options: {
   loadedCount?: number;
 }): Promise<string | undefined> {
   const prompt = options.rangeLabel
-    ? `Filtering ${options.loadedCount ?? 0} loaded commits in "${options.rangeLabel}". Matches message, author, or revision (space-separated). Clear to remove.`
-    : "No range selected yet — defaults to Last 1 Day. Matches message, author, or revision (space-separated). Clear to remove.";
+    ? `${options.rangeLabel} (${options.loadedCount ?? 0} commits)`
+    : "Defaults to Last 1 Day";
 
   const value = await window.showInputBox({
     title: "Search SVN History",
     value: options.currentKeyword ?? "",
-    placeHolder: "Keywords (e.g. alice login, fix auth, 18500 or r18500)",
+    placeHolder: "Message, author, or revision (e.g. alice login, r18500)",
     prompt
   });
 
@@ -126,10 +126,9 @@ export async function promptHistoryRange(options: {
       return { action: "reset" };
     case "customDate": {
       const input = await window.showInputBox({
-        title: "Custom Date Range (Inclusive)",
+        title: "Custom Date Range",
         placeHolder: "2024-05-01, 2024-05, or 2024-05-01..2024-05-31",
-        prompt:
-          "Enter a single date, month, or closed date interval (inclusive of both endpoints)",
+        prompt: "Closed date range (inclusive)",
         validateInput: value =>
           parseDateRangeInput(value)
             ? undefined
@@ -143,10 +142,9 @@ export async function promptHistoryRange(options: {
     }
     case "customRevision": {
       const input = await window.showInputBox({
-        title: "Custom Revision Range (Inclusive)",
+        title: "Custom Revision Range",
         placeHolder: "18000..18500, 18500:18000, or 18500",
-        prompt:
-          "Enter a single revision or closed revision interval (inclusive of both endpoints)",
+        prompt: "Closed revision range (inclusive)",
         validateInput: value =>
           parseRevisionRangeInput(value)
             ? undefined
