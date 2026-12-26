@@ -16,6 +16,11 @@ When blame is active, the editor gutter groups lines by revision. The active lin
 The file blame column shows the author and revision for each line. Author names
 are truncated and padded to a fixed width so revisions start in the same column.
 Each attributed row has a low-opacity background matching its author color.
+Author colors are assigned once from the complete blame line sequence using an
+author adjacency graph: each author keeps a single color throughout the file,
+adjacent lines by different authors receive different colors whenever palette
+colors are available, and when all palette colors conflict with adjacent
+authors the color with the fewest adjacent conflicts is chosen.
 It reuses the existing blame result,
 so enabling it does not issue another SVN command. Consecutive lines from the
 same revision are compacted into one label. A file is rendered in full unless it

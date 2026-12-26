@@ -7,7 +7,10 @@ import {
   TextDocumentChangeEvent,
   TextEditor
 } from "vscode";
-import { addBlameAuthorColor, BlameAuthorColorMap } from "./blameAuthorColors";
+import {
+  BlameAuthorColorMap,
+  buildBlameAuthorColors
+} from "./blameAuthorColors";
 import { BlameDecorations, fileBlameHoverMarkdown } from "./blameDecorations";
 import {
   fileBlameViewportRange,
@@ -52,11 +55,10 @@ export class BlameSession implements Disposable {
     fileBlameColumnVisible = true
   ) {
     this.fileBlameColumnVisible = fileBlameColumnVisible;
-    this.authorColors = new Map<string, string>();
     for (const line of lines) {
       this.revisions.add(line.revision);
-      addBlameAuthorColor(this.authorColors, line.author);
     }
+    this.authorColors = buildBlameAuthorColors(lines);
   }
 
   public get uniqueRevisionCount(): number {

@@ -176,6 +176,34 @@ suite("Blame interaction", () => {
     }
   });
 
+  test("colors adjacent authors distinctly across the full session blame sequence", () => {
+    const lines = [
+      ...Array.from({ length: BLAME_AUTHOR_PALETTE.length + 1 }, (_, i) => ({
+        line: i + 1,
+        revision: String(i + 1),
+        author: `author-${i}`
+      })),
+      {
+        line: BLAME_AUTHOR_PALETTE.length + 2,
+        revision: String(BLAME_AUTHOR_PALETTE.length + 2),
+        author: "author-0"
+      }
+    ];
+    const session = new BlameSession({} as Repository, lines);
+
+    try {
+      const colors = session.getAuthorColors();
+      assert.strictEqual(colors.get("author-0"), BLAME_AUTHOR_PALETTE[0]);
+      assert.strictEqual(colors.get("author-9"), BLAME_AUTHOR_PALETTE[9]);
+      assert.strictEqual(
+        colors.get(`author-${BLAME_AUTHOR_PALETTE.length}`),
+        BLAME_AUTHOR_PALETTE[1]
+      );
+    } finally {
+      session.dispose();
+    }
+  });
+
   test("passes session author colors when rendering file blame", () => {
     const session = new BlameSession(
       {} as Repository,
