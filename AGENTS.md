@@ -53,6 +53,24 @@ explain the decision in the pull request.
 - Do not leave temporary diagnostics, patch scripts, or validation workflows in
   the final pull request.
 
+## Issue tracking, parallel work, and Windows test host
+
+- Track confirmed bugs directly in **GitHub Issues** (written in Chinese, with
+  real reproduction screenshots embedded) rather than duplicating bug lists in
+  `docs/TODO.md`. Close the GitHub Issue when the fix lands via a PR (e.g.
+  `Closes #<number>`).
+- Never commit reproduction or PR verification screenshots into repository
+  branches; host them externally (e.g. a private GitHub Gist) and embed their
+  Markdown image links in the Issue or PR description.
+- Do not run parallel feature work and bug fixes in the same working directory:
+  use separate **Git worktrees** (each on its own branch). Because `.yarnrc.yml`
+  uses `nodeLinker: node-modules`, run `corepack yarn install --immutable` in
+  every fresh worktree before compiling or testing.
+- On Windows, invoke Yarn through `corepack yarn ...` when global `yarn` is not
+  on `PATH`, and **unset `ELECTRON_RUN_AS_NODE`** before launching VS Code
+  integration tests (`yarn test:integration` or `@vscode/test-electron`),
+  otherwise `Code.exe` runs as plain Node and rejects VS Code CLI flags.
+
 ## Code Review Rules
 
 ### Review quality
