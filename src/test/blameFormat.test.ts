@@ -5,6 +5,8 @@ import {
   fileBlameText,
   fileBlameViewportRange,
   FILE_BLAME_AUTHOR_MAX,
+  isBlameLogRevision,
+  normalizeBlameCommitMessage,
   revisionLabel,
   shouldRefreshFileBlameViewport,
   shouldUseFileBlameViewport,
@@ -15,6 +17,31 @@ suite("file blame formatting", () => {
   test("labels committed and local revisions", () => {
     assert.strictEqual(revisionLabel("123"), "r123");
     assert.strictEqual(revisionLabel("-"), "local");
+  });
+
+  test("validates numeric revisions for blame log lookups", () => {
+    assert.strictEqual(isBlameLogRevision("0"), true);
+    assert.strictEqual(isBlameLogRevision("42"), true);
+    assert.strictEqual(isBlameLogRevision("123456"), true);
+    assert.strictEqual(isBlameLogRevision("-"), false);
+    assert.strictEqual(isBlameLogRevision(""), false);
+    assert.strictEqual(isBlameLogRevision("HEAD"), false);
+    assert.strictEqual(isBlameLogRevision("12a"), false);
+    assert.strictEqual(isBlameLogRevision("\\d"), false);
+  });
+
+  test("normalizes empty, whitespace-only, and multiline commit messages", () => {
+    assert.strictEqual(normalizeBlameCommitMessage(undefined), undefined);
+    assert.strictEqual(normalizeBlameCommitMessage(""), undefined);
+    assert.strictEqual(normalizeBlameCommitMessage("   \r\n\t  "), undefined);
+    assert.strictEqual(
+      normalizeBlameCommitMessage("  Single line message  \n"),
+      "Single line message"
+    );
+    assert.strictEqual(
+      normalizeBlameCommitMessage("Summary\r\n\r\n- item 1\r\n- item 2\r\n"),
+      "Summary\n\n- item 1\n- item 2"
+    );
   });
 
   test("aligns author and revision", () => {

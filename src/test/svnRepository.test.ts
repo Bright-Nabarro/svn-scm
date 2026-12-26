@@ -611,4 +611,110 @@ suite("Svn Repository Tests", () => {
 
     await repository.rename("test.php", "tester.php");
   });
+
+  test("blameLog runs svn log for numeric revisions with peg-escaped targets", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-log-target");
+    const file = path.join(workspaceRoot, "nested", "user@host.txt");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    const controller = new AbortController();
+    const calls: Array<{ args: string[]; options?: ICpOptions }> = [];
+    repository.exec = async (args, execOptions) => {
+      calls.push({ args, options: execOptions });
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout: `<?xml version="1.0" encoding="UTF-8"?>
+          <log>
+            <logentry revision="42">
+              <author>alice</author>
+              <date>2026-09-10T12:00:00.000000Z</date>
+              <msg>Summary line\n\nDetailed explanation</msg>
+            </logentry>
+          </log>`
+      };
+    };
+
+    const entry = await repository.blameLog(file, "42", controller.signal);
+
+    assert.equal(calls.length, 1);
+    assert.deepStrictEqual(calls[0].args, [
+      "log",
+      "--xml",
+      "-r",
+      "42",
+      `${path.join("nested", "user@host.txt")}@`
+    ]);
+    assert.strictEqual(calls[0].options?.logReason, "blame-log");
+    assert.strictEqual(calls[0].options?.signal, controller.signal);
+    assert.strictEqual(entry?.revision, "42");
+    assert.strictEqual(entry?.author, "alice");
+    assert.strictEqual(entry?.msg, "Summary line\n\nDetailed explanation");
+  });
+
+  test("blameLog skips non-numeric revisions without invoking svn", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-log-skip");
+    const file = path.join(workspaceRoot, "file.txt");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    let execCalls = 0;
+    repository.exec = async () => {
+      execCalls += 1;
+      throw new Error("must not invoke svn for non-numeric revisions");
+    };
+
+    for (const revision of ["-", "", "HEAD", "42a", "\\d"]) {
+      assert.strictEqual(
+        await repository.blameLog(file, revision),
+        undefined,
+        `revision ${JSON.stringify(revision)}`
+      );
+    }
+    assert.strictEqual(execCalls, 0);
+  });
+
+  test("blameLog handles empty commit messages and empty log XML", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-log-empty");
+    const file = path.join(workspaceRoot, "file.txt");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+
+    repository.exec = async () => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: `<?xml version="1.0" encoding="UTF-8"?>
+        <log>
+          <logentry revision="7">
+            <author>bob</author>
+            <date>2026-09-10T12:00:00.000000Z</date>
+            <msg></msg>
+          </logentry>
+        </log>`
+    });
+    const emptyMsgEntry = await repository.blameLog(file, "7");
+    assert.strictEqual(emptyMsgEntry?.revision, "7");
+    assert.strictEqual(emptyMsgEntry?.msg, "");
+
+    repository.exec = async () => ({
+      exitCode: 0,
+      stderr: "",
+      stdout: "<log></log>"
+    });
+    assert.strictEqual(await repository.blameLog(file, "8"), undefined);
+  });
 });

@@ -55,10 +55,10 @@ export class BlameController implements Disposable {
       languages.registerHoverProvider(
         { scheme: "file" },
         {
-          provideHover: (document, position) =>
+          provideHover: (document, position, token) =>
             this.sessions
               .get(document.uri.fsPath)
-              ?.getFileBlameHover(document, position)
+              ?.getFileBlameHover(document, position, token)
         }
       ),
       window.onDidChangeActiveTextEditor(
