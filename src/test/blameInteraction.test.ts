@@ -5,6 +5,7 @@ import {
   EventEmitter,
   extensions,
   Position,
+  ProgressLocation,
   Range,
   TextEditor,
   Uri,
@@ -21,6 +22,7 @@ import { BlameSession } from "../blameSession";
 import { SvnBlameLine } from "../parser/blameParser";
 import { Repository } from "../repository";
 import { SourceControlManager } from "../source_control_manager";
+import { SvnCancellationError } from "../svnProcess";
 import { ISvnLogEntry, Status } from "../common/types";
 import { activeExtension, EXTENSION_ID } from "./testUtil";
 
@@ -1674,7 +1676,7 @@ suite("Blame interaction", () => {
       assert.equal(session.isFileBlameEnabled(), true);
     });
 
-    test("cancels a pending file blame request when file blame is toggled off", async () => {
+    test("ignores a repeated file blame toggle while file blame is still pending", async () => {
       const blame = deferred<SvnBlameLine[]>();
       const target = fullEditor("/blame/cancel-file.txt");
       const file = target.document.uri.fsPath;
@@ -1694,11 +1696,13 @@ suite("Blame interaction", () => {
       await (
         commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
       )();
-      assert.equal((controller as any).pendingBlame.has(file), false);
+      assert.equal((controller as any).pendingBlame.has(file), true);
 
       blame.resolve([{ line: 1, revision: "-" }]);
       await open;
-      assert.equal((controller as any).sessions.has(file), false);
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
     });
 
     test("cancels a pending ordinary blame request when blame is toggled off", async () => {
@@ -1931,6 +1935,213 @@ suite("Blame interaction", () => {
       assert.ok(second);
       assert.deepStrictEqual(whitespaceArgsSeen, ["eol", "none"]);
       assert.strictEqual(second.isFileBlameEnabled(), true);
+    });
+
+    test("shows a cancellable notification progress bar and ignores duplicate Toggle File Blame clicks while loading", async () => {
+      const blame = deferred<SvnBlameLine[]>();
+      let blameCalls = 0;
+      let aborted = false;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async (_file: string, signal?: AbortSignal) => {
+          blameCalls++;
+          signal?.addEventListener("abort", () => {
+            aborted = true;
+          });
+          return blame.promise;
+        }
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      const target = fullEditor("/blame/progress-dup.txt");
+      const file = target.document.uri.fsPath;
+      active = target;
+
+      const progressStarts: Array<{
+        location: ProgressLocation;
+        title?: string;
+        cancellable?: boolean;
+      }> = [];
+      let progressFinished = 0;
+      stub(
+        window,
+        "withProgress",
+        async (
+          options: {
+            location: ProgressLocation;
+            title?: string;
+            cancellable?: boolean;
+          },
+          task: (
+            progress: { report: () => void },
+            token: {
+              isCancellationRequested: boolean;
+              onCancellationRequested: (listener: () => void) => Disposable;
+            }
+          ) => Promise<unknown>
+        ) => {
+          progressStarts.push(options);
+          try {
+            return await task(
+              { report() {} },
+              {
+                isCancellationRequested: false,
+                onCancellationRequested: () => new Disposable(() => {})
+              }
+            );
+          } finally {
+            progressFinished++;
+          }
+        }
+      );
+
+      const first = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(blameCalls, 1);
+      assert.equal(progressStarts.length, 1);
+      assert.strictEqual(
+        progressStarts[0].location,
+        ProgressLocation.Notification
+      );
+      assert.strictEqual(progressStarts[0].cancellable, true);
+      assert.match(progressStarts[0].title ?? "", /progress-dup\.txt/);
+      assert.equal(progressFinished, 0);
+
+      // Repeated Toggle File Blame clicks during loading must be ignored.
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal(blameCalls, 1);
+      assert.equal(aborted, false);
+      assert.equal((controller as any).pendingBlame.has(file), true);
+
+      blame.resolve([{ line: 1, revision: "5", author: "alice" }]);
+      await first;
+
+      assert.equal(progressFinished, 1);
+      const session = (controller as any).sessions.get(file) as BlameSession;
+      assert.ok(session);
+      assert.equal(session.isFileBlameEnabled(), true);
+      assert.equal(session.isBlameEnabled(), false);
+    });
+
+    test("cancels pending File Blame from the progress notification or Hide Blame", async () => {
+      const errorMessages: string[] = [];
+      stub(window, "showErrorMessage", (message: string) => {
+        errorMessages.push(message);
+        return Promise.resolve(undefined);
+      });
+
+      let abortCount = 0;
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async (_file: string, signal?: AbortSignal) =>
+          new Promise<SvnBlameLine[]>((_resolve, reject) => {
+            signal?.addEventListener("abort", () => {
+              abortCount++;
+              reject(new SvnCancellationError());
+            });
+          })
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+
+      let cancelProgress: (() => void) | undefined;
+      let progressFinished = 0;
+      stub(
+        window,
+        "withProgress",
+        async (
+          _options: unknown,
+          task: (
+            progress: { report: () => void },
+            token: {
+              isCancellationRequested: boolean;
+              onCancellationRequested: (listener: () => void) => Disposable;
+            }
+          ) => Promise<unknown>
+        ) => {
+          const emitter = new EventEmitter<void>();
+          cancelProgress = () => emitter.fire();
+          try {
+            return await task(
+              { report() {} },
+              {
+                isCancellationRequested: false,
+                onCancellationRequested: listener => emitter.event(listener)
+              }
+            );
+          } finally {
+            emitter.dispose();
+            progressFinished++;
+          }
+        }
+      );
+
+      // 1. Cancel from progress notification button
+      const firstTarget = fullEditor("/blame/progress-cancel.txt");
+      active = firstTarget;
+      const firstRun = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.ok(cancelProgress);
+      cancelProgress!();
+      await firstRun;
+
+      assert.equal(abortCount, 1);
+      assert.equal(progressFinished, 1);
+      assert.equal(
+        (controller as any).sessions.has(firstTarget.document.uri.fsPath),
+        false
+      );
+      assert.equal(
+        (controller as any).pendingBlame.has(firstTarget.document.uri.fsPath),
+        false
+      );
+
+      // 2. Cancel via SVN: Hide Blame while loading
+      const secondTarget = fullEditor("/blame/progress-hide.txt");
+      active = secondTarget;
+      const secondRun = (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      await new Promise(resolve => setImmediate(resolve));
+      (commandHandlers.get("svn.blame.hide") as () => void)();
+      await secondRun;
+
+      assert.equal(abortCount, 2);
+      assert.equal(progressFinished, 2);
+      assert.equal(
+        (controller as any).sessions.has(secondTarget.document.uri.fsPath),
+        false
+      );
+      assert.equal(errorMessages.length, 0);
+    });
+
+    test("does not show notification progress for non-interactive auto-blame", async () => {
+      let progressCalls = 0;
+      stub(window, "withProgress", async () => {
+        progressCalls++;
+      });
+      const repository = {
+        getResourceFromFile: () => undefined,
+        blame: async () => [{ line: 1, revision: "1", author: "alice" }]
+      } as unknown as Repository;
+      lookup = async () => ({ repository });
+      active = fullEditor("/blame/auto-no-progress.txt");
+      opened.fire(repository);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(progressCalls, 0);
+      assert.equal(
+        (controller as any).sessions.has(active.document.uri.fsPath),
+        true
+      );
     });
   });
 });

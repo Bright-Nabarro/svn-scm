@@ -1,7 +1,9 @@
+import * as path from "path";
 import {
   commands,
   Disposable,
   languages,
+  ProgressLocation,
   TextDocument,
   TextDocumentChangeEvent,
   TextEditor,
@@ -10,6 +12,7 @@ import {
   workspace
 } from "vscode";
 import { BlameSession } from "./blameSession";
+import { SvnBlameLine } from "./parser/blameParser";
 import { Repository } from "./repository";
 import {
   RepositoryResolution,
@@ -20,6 +23,7 @@ import { canBlameStatus } from "./blameEligibility";
 import { Status } from "./common/types";
 import {
   blameAuthorPalette,
+  BlameIgnoreWhitespace,
   blameIgnoreWhitespace
 } from "./helpers/settingValues";
 
@@ -273,11 +277,10 @@ export class BlameController implements Disposable {
     const file = editor.document.uri.fsPath;
     const pending = this.pendingBlame.get(file);
     if (pending) {
-      pending.fileBlame = !(pending.fileBlame ?? false);
-      if (!pending.fileBlame && !pending.blame) {
-        pending.controller.abort();
-        this.pendingBlame.delete(file);
+      if (pending.fileBlame) {
+        return;
       }
+      pending.fileBlame = true;
       return;
     }
 
@@ -392,10 +395,12 @@ export class BlameController implements Disposable {
       const ignoreWhitespace = blameIgnoreWhitespace(
         config.get("blame.ignoreWhitespace")
       );
-      const lines = await repository.blame(
+      const lines = await this.runBlame(
+        repository,
         file,
-        request.controller.signal,
-        ignoreWhitespace
+        request,
+        ignoreWhitespace,
+        interactive
       );
       if (!this.isRequestCurrent(file, request, document, documentVersion)) {
         return;
@@ -432,6 +437,69 @@ export class BlameController implements Disposable {
         this.pendingBlame.delete(file);
       }
     }
+  }
+
+  private async runBlame(
+    repository: Repository,
+    file: string,
+    request: PendingBlame,
+    ignoreWhitespace: BlameIgnoreWhitespace,
+    showProgress: boolean
+  ): Promise<SvnBlameLine[]> {
+    const execute = (): Promise<SvnBlameLine[]> => {
+      const { signal } = request.controller;
+      if (signal.aborted) {
+        return Promise.reject(new SvnCancellationError());
+      }
+      return new Promise<SvnBlameLine[]>((resolve, reject) => {
+        const onAbort = () => reject(new SvnCancellationError());
+        signal.addEventListener("abort", onAbort, { once: true });
+        repository.blame(file, signal, ignoreWhitespace).then(
+          lines => {
+            signal.removeEventListener("abort", onAbort);
+            resolve(lines);
+          },
+          error => {
+            signal.removeEventListener("abort", onAbort);
+            reject(error);
+          }
+        );
+      });
+    };
+
+    if (!showProgress) {
+      return execute();
+    }
+
+    const fileName = path.basename(file);
+    const title = request.fileBlame
+      ? `Loading SVN File Blame (${fileName})`
+      : `Loading SVN Blame (${fileName})`;
+
+    return window.withProgress(
+      {
+        location: ProgressLocation.Notification,
+        title,
+        cancellable: true
+      },
+      async (_progress, token) => {
+        const cancel = () => {
+          if (this.pendingBlame.get(file) === request) {
+            this.pendingBlame.delete(file);
+          }
+          request.controller.abort();
+        };
+        const subscription = token.onCancellationRequested(cancel);
+        if (token.isCancellationRequested) {
+          cancel();
+        }
+        try {
+          return await execute();
+        } finally {
+          subscription.dispose();
+        }
+      }
+    );
   }
 
   private onDocumentChange(event: TextDocumentChangeEvent): void {
