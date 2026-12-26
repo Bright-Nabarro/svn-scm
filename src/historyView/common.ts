@@ -235,19 +235,25 @@ Revision: ${commit.revision}
 Message: ${commit.msg}`;
 }
 
+function resolveLocalUri(repo: IRemoteRepository, arg: Uri): Uri | undefined {
+  try {
+    return repo.getPathNormalizer().parse(arg.toString(true)).localFullPath;
+  } catch {
+    return undefined;
+  }
+}
+
 async function downloadFile(
   repo: IRemoteRepository,
   arg: Uri,
   revision: string
 ): Promise<Uri> {
+  const localPath = resolveLocalUri(repo, arg);
   if (revision === "BASE") {
-    const nm = repo.getPathNormalizer();
-    const ri = nm.parse(arg.toString(true));
-    const localPath = ri.localFullPath;
-    if (localPath === undefined || !(await exists(localPath.path))) {
+    if (localPath === undefined || !(await exists(localPath.fsPath))) {
       const errorMsg =
         "BASE revision doesn't exist for " +
-        (localPath ? localPath.path : "remote path");
+        (localPath ? localPath.fsPath : "remote path");
       window.showErrorMessage(errorMsg);
       throw new Error(errorMsg);
     }
@@ -260,7 +266,7 @@ async function downloadFile(
     window.showErrorMessage("Failed to open path");
     throw e;
   }
-  return tempSvnFs.createTempSvnRevisionFile(arg, revision, out);
+  return tempSvnFs.createTempSvnRevisionFile(arg, revision, out, localPath);
 }
 
 export async function openDiff(
@@ -291,7 +297,12 @@ export async function openFileRemote(
     window.showErrorMessage("Failed to open path");
     return;
   }
-  const localUri = await tempSvnFs.createTempSvnRevisionFile(arg, against, out);
+  const localUri = await tempSvnFs.createTempSvnRevisionFile(
+    arg,
+    against,
+    out,
+    resolveLocalUri(repo, arg)
+  );
   const opts: TextDocumentShowOptions = {
     preview: true
   };

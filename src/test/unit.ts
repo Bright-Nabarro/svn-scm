@@ -22,6 +22,7 @@ async function main(): Promise<void> {
   mocha.addFile(path.resolve(__dirname, "blameFormat.test.js"));
   mocha.addFile(path.resolve(__dirname, "blameAuthorColors.test.js"));
   mocha.addFile(path.resolve(__dirname, "blameEligibility.test.js"));
+  mocha.addFile(path.resolve(__dirname, "lineMapping.test.js"));
 
   mocha.addFile(path.resolve(__dirname, "settingsDocumentation.test.js"));
   mocha.addFile(path.resolve(__dirname, "settingValues.test.js"));

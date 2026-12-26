@@ -3,7 +3,11 @@ import { Uri } from "vscode";
 import { memoize } from "./decorators";
 
 export function pathOrRoot(uri: Uri): string {
-  return uri.path || "/";
+  const uriPath = uri.path || "/";
+  if (uri.scheme === "file" && /^\/[A-Z]:(\/|$)/.test(uriPath)) {
+    return `/${uriPath[1].toLowerCase()}${uriPath.slice(2)}`;
+  }
+  return uriPath;
 }
 
 export class SvnRI {

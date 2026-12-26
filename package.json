@@ -1064,7 +1064,7 @@
                 {
                     "command": "svn.openFile",
                     "group": "navigation",
-                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && isInDiffEditor && resourceScheme != extension && resourceScheme != merge-conflicts.conflicts-diff"
+                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && ((isInDiffEditor && resourceScheme != extension && resourceScheme != merge-conflicts.conflicts-diff) || resourceScheme == tempsvnfs)"
                 },
                 {
                     "command": "svn.openChangeBase",
