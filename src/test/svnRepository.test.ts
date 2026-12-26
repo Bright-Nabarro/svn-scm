@@ -11,6 +11,7 @@ import { parseStatusXml } from "../parser/statusParser";
 import { Svn, svnErrorCodes } from "../svn";
 import SvnError from "../svnError";
 import { Repository } from "../svnRepository";
+import { fixPathSeparator } from "../util";
 
 suite("Svn Repository Tests", () => {
   let svn: Svn | null;
@@ -716,5 +717,139 @@ suite("Svn Repository Tests", () => {
       stdout: "<log></log>"
     });
     assert.strictEqual(await repository.blameLog(file, "8"), undefined);
+  });
+
+  test("removeAbsolutePath escapes @ once for absolute and relative paths", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("peg-root");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+
+    assert.equal(
+      repository.removeAbsolutePath(path.join(workspaceRoot, "file@v2.ts")),
+      "file@v2.ts@"
+    );
+    assert.equal(
+      repository.removeAbsolutePath(
+        path.join(workspaceRoot, "dir@1", "file.ts")
+      ),
+      `${path.join("dir@1", "file.ts")}@`
+    );
+    assert.equal(
+      repository.removeAbsolutePath(
+        path.join(workspaceRoot, "dir@1", "file@v3.ts")
+      ),
+      `${path.join("dir@1", "file@v3.ts")}@`
+    );
+    assert.equal(repository.removeAbsolutePath("file@v2.ts"), "file@v2.ts@");
+    assert.equal(
+      repository.removeAbsolutePath("dir@1/file.ts"),
+      `${path.join("dir@1", "file.ts")}@`
+    );
+    assert.equal(
+      repository.removeAbsolutePath(path.join(workspaceRoot, "plain.ts")),
+      "plain.ts"
+    );
+    assert.equal(repository.removeAbsolutePath(workspaceRoot), ".");
+  });
+
+  test("blame escapes @ once for absolute and relative paths", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("blame-peg-root");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    const calls: Array<{ args: string[]; options?: ICpOptions }> = [];
+    repository.exec = async (args, execOptions) => {
+      calls.push({ args, options: execOptions });
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout:
+          '<?xml version="1.0" encoding="UTF-8"?><blame><target path="file@v2.ts"><entry line-number="1"><commit revision="3"><author>alice</author><date>2026-09-10T00:00:00.000000Z</date></commit></entry></target></blame>'
+      };
+    };
+
+    const absFileAt = path.join(workspaceRoot, "file@v2.ts");
+    const absDirAt = path.join(workspaceRoot, "dir@1", "file.ts");
+    const absPlain = path.join(workspaceRoot, "plain.ts");
+
+    const lines = await repository.blame(absFileAt);
+    await repository.blame(absDirAt);
+    await repository.blame("file@v2.ts");
+    await repository.blame("dir@1/file.ts");
+    await repository.blame(absPlain);
+
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].revision, "3");
+    assert.deepEqual(
+      calls.map(call => call.args),
+      [
+        ["blame", "--xml", "-x", "-w --ignore-eol-style", "file@v2.ts@"],
+        [
+          "blame",
+          "--xml",
+          "-x",
+          "-w --ignore-eol-style",
+          `${path.join("dir@1", "file.ts")}@`
+        ],
+        ["blame", "--xml", "-x", "-w --ignore-eol-style", "file@v2.ts@"],
+        [
+          "blame",
+          "--xml",
+          "-x",
+          "-w --ignore-eol-style",
+          `${path.join("dir@1", "file.ts")}@`
+        ],
+        ["blame", "--xml", "-x", "-w --ignore-eol-style", "plain.ts"]
+      ]
+    );
+    assert.ok(calls.every(call => call.options?.logReason === "blame"));
+  });
+
+  test("getInfo escapes @ for local paths and URLs while preserving cache lookups", async () => {
+    svn = new Svn(options);
+    const workspaceRoot = path.resolve("wc@root");
+    const repository = await new Repository(
+      svn,
+      workspaceRoot,
+      workspaceRoot,
+      ConstructorPolicy.LateInit
+    );
+    const calls: string[][] = [];
+    repository.exec = async args => {
+      calls.push(args);
+      return {
+        exitCode: 0,
+        stderr: "",
+        stdout:
+          '<?xml version="1.0" encoding="UTF-8"?><info><entry kind="file" path="file@v2.ts" revision="42"><url>https://example.test/svn/project/trunk/file@v2.ts</url><repository><root>https://example.test/svn/project</root><uuid>test-repository-uuid</uuid></repository></entry></info>'
+      };
+    };
+
+    const fileAt = path.join(workspaceRoot, "file@v2.ts");
+    const dirAt = path.join(workspaceRoot, "dir@1", "file.ts");
+    const urlAt = "https://example.test/svn/project/trunk/file@v2.ts";
+    const plain = "plain.ts";
+
+    await repository.getInfo(fileAt, undefined, false);
+    await repository.getInfo(fileAt, undefined, false);
+    await repository.getInfo(dirAt, undefined, true);
+    await repository.getInfo(urlAt, undefined, true, true);
+    await repository.getInfo(plain, undefined, true);
+
+    assert.deepEqual(calls, [
+      ["info", "--xml", `${fixPathSeparator(fileAt)}@`],
+      ["info", "--xml", `${fixPathSeparator(dirAt)}@`],
+      ["info", "--xml", `${urlAt}@`],
+      ["info", "--xml", plain]
+    ]);
   });
 });

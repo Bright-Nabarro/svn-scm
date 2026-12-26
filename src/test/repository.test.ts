@@ -740,4 +740,67 @@ suite("Repository Tests", () => {
     const currentBranch = await newRepository.getCurrentBranch();
     assert.equal(currentBranch, "branches/test");
   });
+
+  test("Routes and blames committed files with @ in path", async function () {
+    this.timeout(60000);
+    const newCheckoutDir = await testUtil.createRepoCheckout(
+      testUtil.getSvnUrl(repoUri) + "/trunk"
+    );
+
+    await sourceControlManager.tryOpenRepository(newCheckoutDir.fsPath);
+    const newRepository: Repository | null = sourceControlManager.getRepository(
+      newCheckoutDir.fsPath
+    );
+    assert.ok(newRepository);
+
+    try {
+      await newRepository.initialStatusSettled;
+
+      const fileAt = path.join(newCheckoutDir.fsPath, "file@v2.ts");
+      const dirAt = path.join(newCheckoutDir.fsPath, "dir@1");
+      const nestedFile = path.join(dirAt, "file.ts");
+
+      fs.writeFileSync(fileAt, "line 1\nline 2\n");
+      fs.mkdirSync(dirAt, { recursive: true });
+      fs.writeFileSync(nestedFile, "nested line 1\n");
+
+      await newRepository.addFiles([fileAt, dirAt]);
+      await newRepository.commitFiles("Add files with @ in path", [
+        fileAt,
+        dirAt,
+        nestedFile
+      ]);
+
+      assert.strictEqual(
+        newRepository.getResourceFromFile(Uri.file(fileAt)),
+        undefined
+      );
+      assert.strictEqual(
+        newRepository.getResourceFromFile(Uri.file(nestedFile)),
+        undefined
+      );
+
+      const fileResolution = await sourceControlManager.getRepositoryFromUri(
+        Uri.file(fileAt)
+      );
+      assert.strictEqual(fileResolution?.repository, newRepository);
+
+      const nestedResolution = await sourceControlManager.getRepositoryFromUri(
+        Uri.file(nestedFile)
+      );
+      assert.strictEqual(nestedResolution?.repository, newRepository);
+
+      const fileBlame = await newRepository.blame(fileAt);
+      assert.equal(fileBlame.length, 2);
+      assert.equal(fileBlame[0].line, 1);
+      assert.match(fileBlame[0].revision, /^\d+$/);
+
+      const nestedBlame = await newRepository.blame(nestedFile);
+      assert.equal(nestedBlame.length, 1);
+      assert.equal(nestedBlame[0].line, 1);
+      assert.match(nestedBlame[0].revision, /^\d+$/);
+    } finally {
+      sourceControlManager.close(newRepository);
+    }
+  });
 });
