@@ -5,9 +5,6 @@ import {
 } from "./helpers/settingValues";
 import { SvnBlameLine } from "./parser/blameParser";
 
-/** Default width of the left-side file blame column, in editor character units. */
-export const FILE_BLAME_COLUMN_WIDTH = `${DEFAULT_BLAME_COLUMN_WIDTH}ch`;
-
 /** Files at or below this line count are rendered in full. */
 export const FILE_BLAME_FULL_RENDER_LINE_LIMIT = 10000;
 

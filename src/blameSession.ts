@@ -61,8 +61,6 @@ export class BlameSession implements Disposable {
   constructor(
     public readonly repository: Repository,
     private lines: SvnBlameLine[],
-    private fileBlameEnabled = false,
-    private blameEnabled = false,
     fileBlameColumnVisible = true,
     authorPalette?: readonly string[]
   ) {
@@ -80,17 +78,8 @@ export class BlameSession implements Disposable {
   public render(editor: TextEditor): void {
     if (this.disposed) return;
 
-    if (this.fileBlameEnabled) {
-      this.cancelFileBlameTimer(editor);
-      this.renderFileBlame(editor);
-    } else {
-      this.cancelFileBlameTimers();
-      this.decorations.clearFileBlame();
-      this.decorations.clearAuthorGutter();
-      this.fileBlameRendered = new WeakMap();
-    }
-
-    this.renderGutter(editor);
+    this.cancelFileBlameTimer(editor);
+    this.renderFileBlame(editor);
   }
 
   public updateAuthorPalette(authorPalette?: readonly string[]): void {
@@ -104,13 +93,11 @@ export class BlameSession implements Disposable {
     if (this.disposed) return;
     this.fileBlameRendered.delete(editor);
     this.render(editor);
-    if (this.blameEnabled || this.fileBlameEnabled) {
-      void this.select(editor);
-    }
+    void this.select(editor);
   }
 
   public renderFileBlame(editor: TextEditor): void {
-    if (this.disposed || !this.fileBlameEnabled || editor.document.isClosed) {
+    if (this.disposed || editor.document.isClosed) {
       return;
     }
 
@@ -158,29 +145,8 @@ export class BlameSession implements Disposable {
     this.fileBlameRendered.set(editor, viewport);
   }
 
-  public renderGutter(editor: TextEditor): void {
-    if (
-      this.disposed ||
-      !this.blameEnabled ||
-      this.fileBlameEnabled ||
-      editor.document.isClosed
-    ) {
-      return;
-    }
-
-    this.decorations.renderGutter(editor, this.lines, this.logs);
-  }
-
-  public toggleFileBlame(editor: TextEditor): void {
-    this.setFileBlameEnabled(editor, !this.fileBlameEnabled);
-  }
-
   public hideFileBlameColumn(): void {
-    if (
-      this.disposed ||
-      !this.fileBlameEnabled ||
-      !this.fileBlameColumnVisible
-    ) {
+    if (this.disposed || !this.fileBlameColumnVisible) {
       return;
     }
     this.fileBlameColumnVisible = false;
@@ -188,11 +154,7 @@ export class BlameSession implements Disposable {
   }
 
   public restoreFileBlameColumn(editor: TextEditor): void {
-    if (
-      this.disposed ||
-      !this.fileBlameEnabled ||
-      this.fileBlameColumnVisible
-    ) {
+    if (this.disposed || this.fileBlameColumnVisible) {
       return;
     }
     this.fileBlameColumnVisible = true;
@@ -202,7 +164,7 @@ export class BlameSession implements Disposable {
   }
 
   public toggleFileBlameColumn(editor: TextEditor): void {
-    if (this.disposed || !this.fileBlameEnabled) {
+    if (this.disposed) {
       return;
     }
     if (this.fileBlameColumnVisible) {
@@ -210,50 +172,6 @@ export class BlameSession implements Disposable {
     } else {
       this.restoreFileBlameColumn(editor);
     }
-  }
-
-  public setFileBlameEnabled(editor: TextEditor, enabled: boolean): void {
-    if (this.disposed || this.fileBlameEnabled === enabled) return;
-    this.cancelFileBlameTimers();
-    this.fileBlameEnabled = enabled;
-    this.fileBlameColumnVisible = true;
-    this.fileBlameRendered = new WeakMap();
-    if (enabled) {
-      this.decorations.clearActive();
-      this.decorations.clearGutter();
-      this.renderFileBlame(editor);
-    } else {
-      this.decorations.clearFileBlame();
-      this.decorations.clearAuthorGutter();
-      if (this.blameEnabled) {
-        this.renderGutter(editor);
-      }
-    }
-    if (this.blameEnabled || this.fileBlameEnabled) {
-      void this.select(editor);
-    }
-  }
-
-  public setBlameEnabled(editor: TextEditor, enabled: boolean): void {
-    if (this.disposed || this.blameEnabled === enabled) return;
-    this.blameEnabled = enabled;
-    if (!enabled) {
-      this.decorations.clearActive();
-      this.decorations.clearGutter();
-    } else if (!this.fileBlameEnabled) {
-      this.renderGutter(editor);
-    }
-    if (this.blameEnabled || this.fileBlameEnabled) {
-      void this.select(editor);
-    }
-  }
-
-  public isBlameEnabled(): boolean {
-    return this.blameEnabled;
-  }
-
-  public isFileBlameEnabled(): boolean {
-    return this.fileBlameEnabled;
   }
 
   public isFileBlameColumnVisible(): boolean {
@@ -271,7 +189,6 @@ export class BlameSession implements Disposable {
   ): Hover | undefined | Promise<Hover | undefined> {
     if (
       this.disposed ||
-      !this.fileBlameEnabled ||
       !this.fileBlameColumnVisible ||
       position.character !== 0
     ) {
@@ -324,11 +241,7 @@ export class BlameSession implements Disposable {
       subscription?.dispose();
     }
 
-    if (
-      this.disposed ||
-      !this.fileBlameEnabled ||
-      !this.fileBlameColumnVisible
-    ) {
+    if (this.disposed || !this.fileBlameColumnVisible) {
       return undefined;
     }
 
@@ -341,12 +254,6 @@ export class BlameSession implements Disposable {
   public async select(editor: TextEditor): Promise<void> {
     if (this.disposed) return;
 
-    if (!this.blameEnabled && !this.fileBlameEnabled) {
-      this.cancelSelection();
-      this.decorations.clearActive();
-      return;
-    }
-
     const generation = ++this.selectionGeneration;
     const selectedLine = editor.selection.active.line + 1;
     const blame = this.lines.find(line => line.line === selectedLine);
@@ -356,7 +263,7 @@ export class BlameSession implements Disposable {
     }
 
     this.decorations.clearActive();
-    if (!blame || (!this.blameEnabled && !this.fileBlameEnabled)) return;
+    if (!blame) return;
 
     const inlineEnabled = blameInline(
       workspace.getConfiguration("svn", editor.document.uri).get("blame.inline")
@@ -380,7 +287,6 @@ export class BlameSession implements Disposable {
 
     const renderActive = (loading: boolean) => {
       if (!isCurrent()) return;
-      if (!this.blameEnabled && !this.fileBlameEnabled) return;
       this.decorations.renderActive(
         editor,
         blame,
@@ -408,7 +314,7 @@ export class BlameSession implements Disposable {
     }
 
     try {
-      const entry = await this.loadLog(
+      await this.loadLog(
         editor.document.uri.fsPath,
         blame.revision,
         selectionRequest.controller.signal
@@ -416,12 +322,6 @@ export class BlameSession implements Disposable {
       if (selectionRequest.controller.signal.aborted || !isCurrent()) {
         return;
       }
-      if (!entry) {
-        renderActive(false);
-        return;
-      }
-
-      this.renderGutter(editor);
       renderActive(false);
     } finally {
       if (
@@ -560,9 +460,6 @@ export class BlameSession implements Disposable {
     this.revisions = new Set(this.lines.map(line => line.revision));
     this.fileBlameRendered = new WeakMap();
     if (editors.length) {
-      for (const editor of editors) {
-        this.renderGutter(editor);
-      }
       void this.select(editors[0]);
       for (const editor of editors) {
         this.scheduleFileBlameRender(editor);
@@ -571,7 +468,7 @@ export class BlameSession implements Disposable {
   }
 
   private scheduleFileBlameRender(editor: TextEditor): void {
-    if (this.disposed || !this.fileBlameEnabled) return;
+    if (this.disposed) return;
 
     this.cancelFileBlameTimer(editor);
     const timer = setTimeout(() => {

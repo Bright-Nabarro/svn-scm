@@ -496,11 +496,6 @@
                 "icon": "$(cloud-download)"
             },
             {
-                "command": "svn.blame.show",
-                "title": "Show Blame",
-                "category": "SVN"
-            },
-            {
                 "command": "svn.blame.hide",
                 "title": "Hide Blame",
                 "category": "SVN"
@@ -777,10 +772,6 @@
                 },
                 {
                     "command": "svn.update",
-                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
-                },
-                {
-                    "command": "svn.blame.show",
                     "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
                 },
                 {
@@ -1533,14 +1524,8 @@
                 },
                 "svn.blame.auto": {
                     "type": "boolean",
-                    "description": "Automatically show SVN blame when opening a versioned file",
+                    "description": "Automatically show SVN file blame when opening a versioned file",
                     "default": false,
-                    "scope": "resource"
-                },
-                "svn.blame.gutter": {
-                    "type": "boolean",
-                    "description": "Show revision indicators in the editor gutter while SVN blame is active",
-                    "default": true,
                     "scope": "resource"
                 },
                 "svn.blame.authorSeparator": {

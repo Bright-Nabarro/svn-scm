@@ -26,22 +26,16 @@ import {
   blameAuthorSeparator,
   blameColumnWidth,
   blameCompactConsecutiveLines,
-  blameInline,
-  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY
+  blameInline
 } from "./helpers/settingValues";
 import { ISvnLogEntry } from "./common/types";
 import { SvnBlameLine } from "./parser/blameParser";
 
-const VIEWPORT_BUFFER = 200;
 const BLAME_HOVER_COMMANDS = [
   "svn.blame.copyRevision",
   "svn.blame.openRevisionLog"
 ] as const;
 export const FILE_BLAME_AUTHOR_BAR_WIDTH_PX = 2;
-export const FILE_BLAME_AUTHOR_BACKGROUND_OPACITY =
-  DEFAULT_BLAME_AUTHOR_BACKGROUND_OPACITY;
-export const FILE_BLAME_AUTHOR_BAR_OPACITY =
-  FILE_BLAME_AUTHOR_BACKGROUND_OPACITY;
 
 function colorChannels(color: string): [number, number, number] | undefined {
   const match = /^#([0-9a-f]{6})$/i.exec(color);
@@ -71,36 +65,10 @@ function gutterIconForColor(color: string, opacity: number): Uri | undefined {
   return Uri.parse(`data:image/svg+xml,${encodeURIComponent(svg)}`);
 }
 
-function iconForRevision(revision: string): Uri {
-  let hash = 0;
-  for (const char of revision) hash = (hash * 31 + char.charCodeAt(0)) >>> 0;
-  const hue = hash % 360;
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><circle cx="5" cy="5" r="4" fill="hsl(${hue} 60% 55%)"/></svg>`;
-  return Uri.parse(`data:image/svg+xml,${encodeURIComponent(svg)}`);
-}
-
 function formatDate(value?: string): string {
   if (!value) return "";
   const date = new Date(value);
   return Number.isNaN(date.valueOf()) ? value : date.toLocaleString();
-}
-
-export function blameHoverMarkdown(
-  line: SvnBlameLine,
-  log?: string
-): MarkdownString {
-  const md = new MarkdownString();
-  const parts = [revisionLabel(line.revision)];
-  if (line.author) parts.push(line.author);
-  if (line.date) parts.push(formatDate(line.date));
-
-  md.appendText(parts.join(" · "));
-  const message = normalizeBlameCommitMessage(log);
-  if (message) {
-    md.appendMarkdown("\n\n");
-    md.appendText(message);
-  }
-  return md;
 }
 
 export function fileBlameHoverMarkdown(
@@ -192,8 +160,6 @@ export function activeBlameHoverMarkdown(
 }
 
 export class BlameDecorations implements Disposable {
-  private readonly gutter = new Map<string, TextEditorDecorationType>();
-  private activeGutterRevisions = new WeakMap<TextEditor, Set<string>>();
   private readonly authorGutter = new Map<string, TextEditorDecorationType>();
   private activeAuthorGutterColors = new WeakMap<TextEditor, Set<string>>();
   private authorGutterOpacity?: number;
@@ -201,82 +167,6 @@ export class BlameDecorations implements Disposable {
   private fileBlameLeader?: TextEditorDecorationType;
   private fileBlameCompact?: TextEditorDecorationType;
   private fileBlameColumnWidth?: number;
-
-  public renderGutter(
-    editor: TextEditor,
-    lines: readonly SvnBlameLine[],
-    logs: ReadonlyMap<string, ISvnLogEntry | string>
-  ): void {
-    const showGutter = workspace
-      .getConfiguration("svn", editor.document.uri)
-      .get<boolean>("blame.gutter", true);
-    if (!showGutter) {
-      this.clearGutterDecorations(editor);
-      return;
-    }
-
-    const visible = lines.filter(line => {
-      const zeroBased = line.line - 1;
-      return (
-        editor.visibleRanges.length === 0 ||
-        editor.visibleRanges.some(
-          range =>
-            zeroBased >= Math.max(0, range.start.line - VIEWPORT_BUFFER) &&
-            zeroBased <= range.end.line + VIEWPORT_BUFFER
-        )
-      );
-    });
-
-    const byRevision = new Map<string, SvnBlameLine[]>();
-    for (const line of visible) {
-      const entries = byRevision.get(line.revision) ?? [];
-      entries.push(line);
-      byRevision.set(line.revision, entries);
-    }
-
-    for (const [revision, revisionLines] of byRevision) {
-      let decoration = this.gutter.get(revision);
-      if (!decoration) {
-        decoration = window.createTextEditorDecorationType({
-          gutterIconPath: iconForRevision(revision),
-          gutterIconSize: "contain"
-        });
-        this.gutter.set(revision, decoration);
-      }
-      editor.setDecorations(
-        decoration,
-        revisionLines.map(line => {
-          const cached = logs.get(revision);
-          const msg = typeof cached === "string" ? cached : cached?.msg;
-          return {
-            range: new Range(line.line - 1, 0, line.line - 1, 0),
-            hoverMessage: blameHoverMarkdown(line, msg)
-          };
-        })
-      );
-    }
-
-    const active = this.activeGutterRevisions.get(editor);
-    if (active) {
-      for (const revision of active) {
-        if (byRevision.has(revision)) continue;
-        const decoration = this.gutter.get(revision);
-        if (decoration) editor.setDecorations(decoration, []);
-      }
-    }
-    this.activeGutterRevisions.set(editor, new Set(byRevision.keys()));
-  }
-
-  private clearGutterDecorations(editor: TextEditor): void {
-    const active = this.activeGutterRevisions.get(editor);
-    if (active) {
-      for (const revision of active) {
-        const decoration = this.gutter.get(revision);
-        if (decoration) editor.setDecorations(decoration, []);
-      }
-    }
-    this.activeGutterRevisions.delete(editor);
-  }
 
   public renderFileBlame(
     editor: TextEditor,
@@ -488,10 +378,6 @@ export class BlameDecorations implements Disposable {
     this.fileBlameColumnWidth = undefined;
   }
 
-  public clearFileBlame(): void {
-    this.clearFileBlameColumn();
-  }
-
   public clearAuthorGutter(): void {
     for (const decoration of this.authorGutter.values()) decoration.dispose();
     this.authorGutter.clear();
@@ -557,14 +443,7 @@ export class BlameDecorations implements Disposable {
 
   public dispose(): void {
     this.clearActive();
-    this.clearGutter();
-    this.clearFileBlame();
+    this.clearFileBlameColumn();
     this.clearAuthorGutter();
-  }
-
-  public clearGutter(): void {
-    for (const decoration of this.gutter.values()) decoration.dispose();
-    this.gutter.clear();
-    this.activeGutterRevisions = new WeakMap();
   }
 }
