@@ -39,7 +39,6 @@
         "compile": "webpack --mode development --watch",
         "lint": "eslint \"src/**/*.ts\"",
         "lint:fix": "eslint \"src/**/*.ts\" --fix",
-        "organize": "node ./out/tools/organize.js",
         "style-check": "prettier --check \"src/**/*.ts\"",
         "style-fix": "prettier --write \"src/**/*.ts\"",
         "test": "yarn test:unit && yarn test:integration",

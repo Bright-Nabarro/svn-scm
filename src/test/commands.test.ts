@@ -37,14 +37,10 @@ suite("Commands Tests", () => {
     testUtil.destroyAllTempPaths();
   });
 
-  test("File Open", async function () {
+  test("Add File", async function () {
     const file = path.join(checkoutDir.fsPath, "new.txt");
     fs.writeFileSync(file, "test");
 
-    await commands.executeCommand("svn.fileOpen", Uri.file(file));
-  });
-
-  test("Add File", async function () {
     const repository = sourceControlManager.getRepository(
       checkoutDir
     ) as Repository;

@@ -8,7 +8,6 @@ import { Cleanup } from "./commands/cleanup";
 import { Close } from "./commands/close";
 import { CommitStaged } from "./commands/commitStaged";
 import { DeleteUnversioned } from "./commands/deleteUnversioned";
-import { FileOpen } from "./commands/fileOpen";
 import { FinishCheckout } from "./commands/finishCheckout";
 import { GetSourceControlManager } from "./commands/get_source_control_manager";
 import { Log } from "./commands/log";
@@ -60,7 +59,6 @@ export function registerCommands(
   disposables.push(staging);
 
   disposables.push(new GetSourceControlManager(ready));
-  disposables.push(new FileOpen());
   disposables.push(new OpenFile());
   disposables.push(new PromptAuth());
   disposables.push(new CommitStaged(staging));
