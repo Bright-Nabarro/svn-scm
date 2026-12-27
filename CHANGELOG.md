@@ -1,3 +1,11 @@
+# [2.26.1](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.1) (2026-12-27)
+
+### Changes
+
+* **File Blame** (#17) replaces the legacy dot gutter. Use **Toggle File Blame** in place of `svn.blame.show` and remove `svn.blame.gutter` from your settings. Enabling `svn.blame.auto` now starts File Blame.
+* **History search** (#17) replaces the standalone `svn.searchLogByText` and `svn.searchLogByRevision` commands. Use SVN History or File History to search messages and revisions. Blame still offers **Open Full Log**.
+* Removed the unused `svn.fileOpen` command and obsolete tooling. The release workflow now submits the verified GitHub Release VSIX to Visual Studio Marketplace using trusted publishing.
+
 # [2.26.0](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.0) (2026-12-27)
 
 SVN Blame display & settings overhaul, TortoiseSVN-style SVN/File History search, and historical diff improvements.
