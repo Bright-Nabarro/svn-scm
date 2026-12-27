@@ -124,8 +124,21 @@ separate breaking-change decision.
 
 ## Publishing scope
 
-The automated distribution contract is a validated VSIX attached to a tagged
-GitHub Release. Microsoft Marketplace publishing is not configured in the
-release workflow. Automating it is a separate release decision requiring
-explicit credentials, permissions, and dry-run validation; it is not unfinished
-work in the current GitHub Release + VSIX pipeline.
+After the GitHub Release succeeds, the marketplace job downloads its VSIX
+and verifies the SHA-256 recorded before upload. Only this job receives
+`id-token: write`. It runs without a checkout and uses a separate pinned
+`@vscode/vsce` 4.1.1 for OIDC because the packaging CLI lacks that flag.
+
+Before the first automated release, open [Manage Publishers](https://marketplace.visualstudio.com/manage)
+and add a GitHub Actions policy under **lin17 → Trusted Publishing**.
+Use owner `Bright-Nabarro`, repository `svn-scm`, workflow filename
+`release.yml` and no environment. Restrict the policy to `svn-for-vscode`
+where supported. Protect release tags and workflow changes. No PAT is needed.
+
+For a local check, package and inspect the VSIX as described above and run
+`npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce publish --help`
+outside the checkout. Only GitHub Actions can verify the live trust exchange.
+If publishing fails, check Marketplace status first. If the version is absent,
+correct the policy and re-run only the failed job on the original run.
+Do not recreate the GitHub Release or move its tag. A successful upload can
+still be pending Marketplace verification.

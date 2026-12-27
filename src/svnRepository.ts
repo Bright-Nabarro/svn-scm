@@ -858,21 +858,6 @@ export class Repository {
     return Buffer.from(formatSvnLogEntries(entries), "utf8");
   }
 
-  public async plainLogByText(search: string, options: ICpOptions = {}) {
-    const result = await this.exec(["log", "--search", search], {
-      ...options,
-      logReason: "log-search"
-    });
-
-    return result.stdout;
-  }
-
-  public async plainLogByTextBuffer(search: string) {
-    const result = await this.execBuffer(["log", "--search", search]);
-
-    return result.stdout;
-  }
-
   public async log(
     rfrom: string,
     rto: string,

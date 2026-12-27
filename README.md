@@ -15,7 +15,7 @@ workflows.
 ![SVN File Blame](images/docs/blame.png)
 
 Open any saved, versioned file and click **SVN: Toggle File Blame** in the
-editor title bar (or run **SVN: Show Blame**):
+editor title bar:
 
 - **Per-line File Blame column & author gutter**: every attributed line shows
   its author and revision alongside an adjacency-colored 2px author gutter bar
@@ -82,8 +82,7 @@ Inherited and maintained capabilities from the upstream codebase:
   **Stage**, **Unstage**, and **Commit Staged**; opened workspace folders
   sharing one physical working copy combine into a single SCM provider.
 - **Branch changes & incoming updates**: **Branch Changes** in the Subversion
-  activity bar, cancellable text-log search, and on-demand or polled remote
-  incoming changes.
+  activity bar and on-demand or polled remote incoming changes.
 - **Conflicts & diffs**: three-way Merge Editor for text conflicts (with normal
   editor fallback), quick diffs, patches, revert, cleanup, checkout, and
   branching/switching.
@@ -142,8 +141,7 @@ Change settings in the VS Code Settings UI or in `settings.json`. See
 | `svn.sourceControl.ignoreOnCommit` | Changelists to ignore on commit | `["ignore-on-commit"]` |
 | `svn.sourceControl.ignoreOnStatusCount` | Changelists to ignore on status count | `["ignore-on-commit"]` |
 | `svn.update.ignoreExternals` | Set to ignore externals definitions on update (add --ignore-externals) | `true` |
-| `svn.blame.auto` | Automatically show SVN blame when opening a versioned file | `false` |
-| `svn.blame.gutter` | Show revision indicators in the editor gutter while SVN blame is active | `true` |
+| `svn.blame.auto` | Automatically show SVN file blame when opening a versioned file | `false` |
 | `svn.blame.authorSeparator` | Separator used to shorten SVN author names in compact blame labels (shows only the part before the first match; leave empty to show the full author name) | `"@"` |
 | `svn.blame.columnWidth` | Fixed width (in characters) of the left-side file blame column; author truncation adjusts automatically to keep revisions aligned | `26` |
 | `svn.blame.compactConsecutiveLines` | Compact consecutive lines from the same revision in the file blame column so only the first line of each block displays the label | `false` |

@@ -1,10 +1,9 @@
 import * as assert from "assert";
 import { Svn, svnErrorCodes } from "../svn";
 import SvnError from "../svnError";
-import { Repository as SvnRepository } from "../svnRepository";
-import { ConstructorPolicy, ICpOptions } from "../common/types";
+import { ICpOptions } from "../common/types";
 import { Repository } from "../repository";
-import { CancellationToken, commands, EventEmitter } from "vscode";
+import { CancellationToken, commands } from "vscode";
 import { SvnCancellationError } from "../svnProcess";
 import { getEventListeners } from "events";
 
@@ -122,71 +121,6 @@ suite("Configured SVN streaming executor", () => {
     assert.equal(attempts, 1);
     assert.equal(prompts, 0);
     assert.equal(repository.repository.username, undefined);
-  });
-
-  test("auth retries replace partial snapshots and release lifecycle listeners", async () => {
-    const repository = Object.create(Repository.prototype) as any;
-    const emitter = new EventEmitter<void>();
-    const controller = new AbortController();
-    const snapshots: string[] = [];
-    let attempts = 0;
-    repository.onDidDispose = emitter.event;
-    repository.disposed = false;
-    repository.saveAuth = () => {};
-    repository.loadStoredAuths = async () => [];
-    repository.run = (
-      _operation: unknown,
-      fn: () => Promise<void>,
-      _force: boolean,
-      signal: AbortSignal
-    ) => repository.retryRun(fn, signal);
-    repository.repository = {
-      plainLogByText: async (_query: string, options: ICpOptions) => {
-        attempts++;
-        options.onStdout?.(attempts === 1 ? "partial" : "complete");
-        if (attempts === 1) {
-          throw new SvnError({
-            svnErrorCode: svnErrorCodes.AuthorizationFailed
-          });
-        }
-      }
-    };
-    try {
-      await repository.searchLogByText(
-        "query",
-        controller.signal,
-        (content: string) => snapshots.push(content)
-      );
-      assert.deepStrictEqual(snapshots, ["", "partial", "", "complete"]);
-      assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-    } finally {
-      emitter.dispose();
-    }
-  });
-
-  test("repository disposal cancels the active search", async () => {
-    const repository = Object.create(Repository.prototype) as any;
-    const emitter = new EventEmitter<void>();
-    const controller = new AbortController();
-    repository.onDidDispose = emitter.event;
-    repository.disposed = false;
-    repository.run = (_operation: unknown, fn: () => Promise<void>) => fn();
-    repository.repository = {
-      plainLogByText: async (_query: string, options: ICpOptions) => {
-        emitter.fire();
-        assert.equal(options.signal?.aborted, true);
-        throw new SvnCancellationError();
-      }
-    };
-    try {
-      await assert.rejects(
-        repository.searchLogByText("query", controller.signal, () => {}),
-        SvnCancellationError
-      );
-      assert.equal(getEventListeners(controller.signal, "abort").length, 0);
-    } finally {
-      emitter.dispose();
-    }
   });
 
   test("shares path, environment, auth arguments and logging with buffered exec", async () => {
@@ -383,41 +317,5 @@ suite("Configured SVN streaming executor", () => {
         error instanceof SvnError &&
         error.svnErrorCode === svnErrorCodes.PropertyNotFound
     );
-  });
-
-  test("log search keeps query as one argument and applies repository credentials", async () => {
-    let capturedArgs: string[] = [];
-    let capturedOptions: ICpOptions = {};
-    const svn = {
-      exec: async (_cwd: string, args: string[], options: ICpOptions) => {
-        capturedArgs = args;
-        capturedOptions = options;
-        options.onStdout?.("result");
-        return { stdout: "result", stderr: "", exitCode: 0 };
-      }
-    } as unknown as Svn;
-    const repository = await new SvnRepository(
-      svn,
-      "/root",
-      "/workspace",
-      ConstructorPolicy.LateInit
-    );
-    repository.username = "user";
-    repository.password = "password";
-    const query = 'query "quoted" ; --all $(injection)';
-    const controller = new AbortController();
-    let streamed = "";
-    await repository.plainLogByText(query, {
-      signal: controller.signal,
-      onStdout: chunk => {
-        streamed += chunk;
-      }
-    });
-    assert.deepStrictEqual(capturedArgs, ["log", "--search", query]);
-    assert.equal(capturedOptions.logReason, "log-search");
-    assert.equal(capturedOptions.username, "user");
-    assert.equal(capturedOptions.password, "password");
-    assert.equal(capturedOptions.signal, controller.signal);
-    assert.equal(streamed, "result");
   });
 });

@@ -270,8 +270,7 @@ export enum SvnUriAction {
   LOG = "LOG",
   PATCH = "PATCH",
   SHOW = "SHOW",
-  LOG_REVISION = "LOG_REVISION",
-  LOG_SEARCH = "LOG_SEARCH"
+  LOG_REVISION = "LOG_REVISION"
 }
 
 export interface ISvnUriExtraParams {
@@ -279,7 +278,6 @@ export interface ISvnUriExtraParams {
   limit?: string;
   [key: string]: any;
   revision?: number;
-  search?: string;
 }
 
 export interface ISvnUriParams {

@@ -8,7 +8,6 @@ import { Cleanup } from "./commands/cleanup";
 import { Close } from "./commands/close";
 import { CommitStaged } from "./commands/commitStaged";
 import { DeleteUnversioned } from "./commands/deleteUnversioned";
-import { FileOpen } from "./commands/fileOpen";
 import { FinishCheckout } from "./commands/finishCheckout";
 import { GetSourceControlManager } from "./commands/get_source_control_manager";
 import { Log } from "./commands/log";
@@ -44,8 +43,6 @@ import { SwitchBranch } from "./commands/switchBranch";
 import { Update } from "./commands/update";
 import { Upgrade } from "./commands/upgrade";
 import { SourceControlManager } from "./source_control_manager";
-import { SearchLogByRevision } from "./commands/search_log_by_revision";
-import { SearchLogByText } from "./commands/search_log_by_text";
 import { Merge } from "./commands/merge";
 import { StagingCoordinator } from "./stagingCoordinator";
 
@@ -60,7 +57,6 @@ export function registerCommands(
   disposables.push(staging);
 
   disposables.push(new GetSourceControlManager(ready));
-  disposables.push(new FileOpen());
   disposables.push(new OpenFile());
   disposables.push(new PromptAuth());
   disposables.push(new CommitStaged(staging));
@@ -107,6 +103,4 @@ export function registerCommands(
   disposables.push(new RevertAll());
   disposables.push(new PickCommitMessage(sourceControlManager.svn.version));
   disposables.push(new RevertExplorer());
-  disposables.push(new SearchLogByRevision());
-  disposables.push(new SearchLogByText());
 }

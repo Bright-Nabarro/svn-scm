@@ -1,7 +1,5 @@
-export { access } from "./access";
 export { exists } from "./exists";
 export { lstat } from "./lstat";
-export { mkdir } from "./mkdir";
 export { readFile } from "./read_file";
 export { readdir } from "./readdir";
 export { rmdir } from "./rmdir";
