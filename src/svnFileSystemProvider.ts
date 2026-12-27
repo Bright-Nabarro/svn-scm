@@ -189,9 +189,6 @@ export class SvnFileSystemProvider implements FileSystemProvider, Disposable {
       if (action === SvnUriAction.LOG_REVISION && extra.revision) {
         return await repository.plainLogByRevisionBuffer(extra.revision);
       }
-      if (action === SvnUriAction.LOG_SEARCH && extra.search) {
-        return await repository.plainLogByTextBuffer(extra.search);
-      }
       if (action === SvnUriAction.PATCH) {
         console.log("here");
         return await repository.patchBuffer([fsPath]);

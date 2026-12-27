@@ -43,8 +43,6 @@ import { SwitchBranch } from "./commands/switchBranch";
 import { Update } from "./commands/update";
 import { Upgrade } from "./commands/upgrade";
 import { SourceControlManager } from "./source_control_manager";
-import { SearchLogByRevision } from "./commands/search_log_by_revision";
-import { SearchLogByText } from "./commands/search_log_by_text";
 import { Merge } from "./commands/merge";
 import { StagingCoordinator } from "./stagingCoordinator";
 
@@ -105,6 +103,4 @@ export function registerCommands(
   disposables.push(new RevertAll());
   disposables.push(new PickCommitMessage(sourceControlManager.svn.version));
   disposables.push(new RevertExplorer());
-  disposables.push(new SearchLogByRevision());
-  disposables.push(new SearchLogByText());
 }

@@ -462,16 +462,6 @@
                 "icon": "$(discard)"
             },
             {
-                "command": "svn.searchLogByRevision",
-                "title": "Search log by revision",
-                "category": "SVN"
-            },
-            {
-                "command": "svn.searchLogByText",
-                "title": "Search log",
-                "category": "SVN"
-            },
-            {
                 "command": "svn.switchBranch",
                 "title": "Switch Branch",
                 "category": "SVN"
@@ -748,14 +738,6 @@
                 {
                     "command": "svn.revertExplorer",
                     "when": "false"
-                },
-                {
-                    "command": "svn.searchLogByRevision",
-                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0"
-                },
-                {
-                    "command": "svn.searchLogByText",
-                    "when": "config.svn.enabled && svnOpenRepositoryCount != 0 && isSvn18orGreater"
                 },
                 {
                     "command": "svn.switchBranch",

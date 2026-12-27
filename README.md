@@ -82,8 +82,7 @@ Inherited and maintained capabilities from the upstream codebase:
   **Stage**, **Unstage**, and **Commit Staged**; opened workspace folders
   sharing one physical working copy combine into a single SCM provider.
 - **Branch changes & incoming updates**: **Branch Changes** in the Subversion
-  activity bar, cancellable text-log search, and on-demand or polled remote
-  incoming changes.
+  activity bar and on-demand or polled remote incoming changes.
 - **Conflicts & diffs**: three-way Merge Editor for text conflicts (with normal
   editor fallback), quick diffs, patches, revert, cleanup, checkout, and
   branching/switching.

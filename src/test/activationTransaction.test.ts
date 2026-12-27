@@ -246,7 +246,7 @@ suite("Activation transaction", () => {
     "find-svn",
     "configuration:2",
     "svn.getSourceControlManager",
-    "svn.searchLogByText",
+    "svn.revertExplorer",
     "view:svn",
     "svn.treeview.refreshProvider",
     "view:repolog",

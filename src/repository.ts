@@ -1455,60 +1455,6 @@ export class Repository implements IRemoteRepository {
     );
   }
 
-  public async plainLogByText(search: string) {
-    return this.run(Operation.Log, () =>
-      this.repository.plainLogByText(search)
-    );
-  }
-
-  /** Each auth retry starts a new snapshot; cancellation owns all attempts. */
-  public async searchLogByText(
-    search: string,
-    signal: AbortSignal,
-    onContent: (content: string) => void
-  ): Promise<void> {
-    const controller = new AbortController();
-    const cancel = () => controller.abort();
-    const disposal = this.onDidDispose(cancel);
-    signal.addEventListener("abort", cancel, { once: true });
-    if (signal.aborted || this.disposed) {
-      cancel();
-    }
-    try {
-      if (controller.signal.aborted) {
-        throw new SvnCancellationError();
-      }
-      await this.run(
-        Operation.Log,
-        async () => {
-          if (controller.signal.aborted) {
-            throw new SvnCancellationError();
-          }
-          let content = "";
-          onContent(content);
-          await this.repository.plainLogByText(search, {
-            signal: controller.signal,
-            onStdout: chunk => {
-              content += chunk;
-              onContent(content);
-            }
-          });
-        },
-        false,
-        controller.signal
-      );
-    } finally {
-      signal.removeEventListener("abort", cancel);
-      disposal.dispose();
-    }
-  }
-
-  public async plainLogByTextBuffer(search: string) {
-    return this.run(Operation.Log, () =>
-      this.repository.plainLogByTextBuffer(search)
-    );
-  }
-
   public async log(
     rfrom: string,
     rto: string,
