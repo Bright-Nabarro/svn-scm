@@ -5,7 +5,8 @@
 > Not affiliated with or endorsed by the original publishers.
 
 Modern Subversion integration for VS Code with GitLens-style SVN Blame,
-large working-copy support, and everyday SCM workflows.
+TortoiseSVN-style History Search, large working-copy support, and everyday SCM
+workflows.
 
 ![CI](https://github.com/Bright-Nabarro/svn-scm/actions/workflows/main.yml/badge.svg)
 
@@ -32,6 +33,37 @@ editor title bar (or run **SVN: Show Blame**):
   (`authorPalette`, `authorBackgroundOpacity`), inline toggle (`inline`), and
   whitespace handling (`ignoreWhitespace`). See [SVN blame](docs/blame.md).
 
+## Featured: SVN History & File History Search
+
+![SVN History Search and Range Picker](images/docs/history-search.png)
+
+Both **SVN History** (in the Source Control sidebar) and **File History** (in
+the Subversion activity bar) share a TortoiseSVN-style search and range loading
+workflow:
+
+- **Unified keyword search**: click the search icon in the view toolbar to
+  filter commits by commit message, author, or revision number (space-separated
+  AND tokens). Searching without an active range automatically fetches
+  `max(Last 1 Day, 500 commits)` and filters subsequent queries locally without
+  extra SVN calls.
+- **Closed date & revision ranges**: click the calendar icon to pick inclusive
+  presets (`Last 1 Day`, `Today`, `Last 7/30/90 Days`, `This Year`), enter a
+  custom date range (`YYYY-MM-DD`, `YYYY-MM`, or `YYYY-MM-DD..YYYY-MM-DD`),
+  enter a revision range (`18000..18500`, `18500:18000`, or `18500`), or run a
+  cancellable **Load All History** scan.
+- **Built for large repositories**: range scans skip `-v` and load changed file
+  lists on demand when expanding a commit; single-repository **SVN History**
+  flattens directly to commits; clearing filters immediately restores the
+  previous browse cache.
+
+![File History Search and Historical Diff](images/docs/file-history-search.png)
+
+- **File History diff workflow**: opening a historical diff from **File
+  History** keeps the current file history and active filters intact
+  (auto-switching on cross-file diffs), opens historical revisions as read-only,
+  and supports **Open File** in the diff title bar to jump to the matching line
+  in your local working copy.
+
 ## Requirements & Installation
 
 - Requires a local [SVN command-line client](https://subversion.apache.org)
@@ -49,9 +81,9 @@ Inherited and maintained capabilities from the upstream codebase:
 - **Stage & commit**: separate **Changes** and **Staged Changes** groups with
   **Stage**, **Unstage**, and **Commit Staged**; opened workspace folders
   sharing one physical working copy combine into a single SCM provider.
-- **History & incoming changes**: **SVN History** in the Source Control view,
-  **File History** and **Branch Changes** in the Subversion activity bar,
-  cancellable text-log search, and on-demand or polled remote incoming changes.
+- **Branch changes & incoming updates**: **Branch Changes** in the Subversion
+  activity bar, cancellable text-log search, and on-demand or polled remote
+  incoming changes.
 - **Conflicts & diffs**: three-way Merge Editor for text conflicts (with normal
   editor fallback), quick diffs, patches, revert, cleanup, checkout, and
   branching/switching.
