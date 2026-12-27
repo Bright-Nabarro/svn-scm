@@ -11,6 +11,7 @@ permissions:
 
 jobs:
   verify-tag:
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
 
     steps:
@@ -40,6 +41,8 @@ jobs:
     uses: ./.github/workflows/main.yml
 
   release:
+    outputs:
+      sha256: ${{ steps.digest.outputs.sha256 }}
     needs:
       - validation
     runs-on: ubuntu-latest
@@ -72,6 +75,10 @@ jobs:
       - name: Prepare release notes
         run: node scripts/release-notes.cjs "${GITHUB_REF_NAME#v}" > release-notes.md
 
+      - name: Record verified package digest
+        id: digest
+        run: echo "sha256=$(sha256sum "svn-scm-$GITHUB_REF_NAME.vsix" | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+
       - name: Create GitHub release
         run: |
           gh release create "$GITHUB_REF_NAME" \
@@ -81,3 +88,29 @@ jobs:
             --notes-file release-notes.md
         env:
           GH_TOKEN: ${{ github.token }}
+
+  marketplace:
+    needs: release
+    if: github.repository == 'Bright-Nabarro/svn-scm' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VSIX: svn-scm-${{ github.ref_name }}.vsix
+    steps:
+      - name: Setup Node
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+
+      - name: Download and verify GitHub Release package
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA256: ${{ needs.release.outputs.sha256 }}
+        run: |
+          gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --pattern "$VSIX"
+          printf '%s  %s\n' "$SHA256" "$VSIX" | sha256sum --check --strict
+
+      - name: Publish to Visual Studio Marketplace
+        run: npm exec --yes --package=@vscode/vsce@4.1.1 -- vsce publish --oidc --packagePath "$VSIX"
