@@ -358,6 +358,8 @@ export class BlameDecorations implements Disposable {
     this.clearFileBlameColumn();
     const before = {
       width: `${columnWidth}ch`,
+      fontStyle: "normal",
+      fontWeight: "normal",
       margin: "0 1em 0 0",
       color: new ThemeColor("editorCodeLens.foreground")
     };

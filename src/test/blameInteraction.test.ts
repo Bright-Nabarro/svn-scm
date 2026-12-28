@@ -4,6 +4,7 @@ import {
   CancellationTokenSource,
   commands,
   Disposable,
+  DecorationRenderOptions,
   EventEmitter,
   extensions,
   Hover,
@@ -444,18 +445,12 @@ suite("Blame interaction", () => {
   });
 
   test("renders the separate author gutter with file blame", () => {
-    const definitions: Array<{
-      before?: { width?: string };
-      gutterIconPath?: Uri;
-    }> = [];
+    const definitions: DecorationRenderOptions[] = [];
     const original = window.createTextEditorDecorationType;
-    (window as any).createTextEditorDecorationType = (options: unknown) => {
-      definitions.push(
-        options as {
-          before?: { width?: string };
-          gutterIconPath?: Uri;
-        }
-      );
+    (window as any).createTextEditorDecorationType = (
+      options: DecorationRenderOptions
+    ) => {
+      definitions.push(options);
       return { dispose() {} };
     };
     const decorations = new BlameDecorations();
@@ -482,6 +477,10 @@ suite("Blame interaction", () => {
       );
       assert.equal(gutterTypes.length, 2);
       assert.equal(columnTypes.length, 2);
+      for (const column of columnTypes) {
+        assert.equal(column.before?.fontStyle, "normal");
+        assert.equal(column.before?.fontWeight, "normal");
+      }
     } finally {
       decorations.dispose();
       (window as any).createTextEditorDecorationType = original;
