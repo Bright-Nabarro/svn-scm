@@ -12,7 +12,8 @@ When blame is active and `svn.blame.inline` is enabled, the active line shows it
 
 ## File blame
 
-The file blame column shows the author and revision for each line. By default,
+The file blame column shows the author and revision for each line in regular
+type, even when syntax highlighting makes the code bold or italic. By default,
 email-style authors display the local part before `@` in compact labels (controlled
 by `svn.blame.authorSeparator`), while hovers retain the full SVN author name.
 Author names are truncated and padded to a fixed width so revisions start in the
