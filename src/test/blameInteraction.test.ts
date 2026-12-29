@@ -1735,10 +1735,12 @@ suite("Blame interaction", () => {
     const listeners = new Map<string, (event: any) => void>();
     const commandHandlers = new Map<string, (...args: any[]) => unknown>();
     const informationMessages: string[] = [];
+    const errorMessages: string[] = [];
     let hoverProvider: HoverProvider | undefined;
     let controller: BlameController;
     let active: TextEditor | undefined;
     let visibleEditors: TextEditor[] = [];
+    let openRepositoryLookup: (uri: Uri) => Repository | null;
     let lookup: (
       uri: Uri
     ) => ReturnType<SourceControlManager["getRepositoryFromUri"]>;
@@ -1770,9 +1772,11 @@ suite("Blame interaction", () => {
     setup(() => {
       active = undefined;
       visibleEditors = [];
+      openRepositoryLookup = () => null;
       lookup = async () => null;
       commandHandlers.clear();
       informationMessages.length = 0;
+      errorMessages.length = 0;
       hoverProvider = undefined;
       stub(
         languages,
@@ -1823,6 +1827,10 @@ suite("Blame interaction", () => {
         informationMessages.push(message);
         return Promise.resolve(undefined);
       });
+      stub(window, "showErrorMessage", (message: string) => {
+        errorMessages.push(message);
+        return Promise.resolve(undefined);
+      });
       for (const [object, keys] of [
         [
           window,
@@ -1852,6 +1860,8 @@ suite("Blame interaction", () => {
       controller = new BlameController({
         onDidOpenRepository: opened.event,
         onDidCloseRepository: closed.event,
+        getRepository: (hint: unknown) =>
+          hint instanceof Uri ? openRepositoryLookup(hint) : null,
         getRepositoryFromUri: (uri: Uri) => lookup(uri)
       } as SourceControlManager);
     });
@@ -2819,6 +2829,68 @@ suite("Blame interaction", () => {
       } finally {
         tokenSource.dispose();
       }
+    });
+
+    test("shows an error when Toggle File Blame is triggered for a file outside opened SVN repositories", async () => {
+      const target = fullEditor("/outside/room_fight.py");
+      active = target;
+      openRepositoryLookup = () => null;
+      lookup = async () => null;
+
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+
+      assert.equal(errorMessages.length, 1);
+      assert.match(
+        errorMessages[0],
+        /not in an opened SVN workspace repository/
+      );
+      assert.ok(errorMessages[0].includes(target.document.uri.fsPath));
+      assert.equal(informationMessages.length, 0);
+    });
+
+    test("notifies appropriately when Toggle File Blame is triggered for ignored or unversioned files", async () => {
+      const ignoredTarget = fullEditor("/blame/ignored.py");
+      const unversionedTarget = fullEditor("/blame/unversioned.py");
+      const repository = {
+        getResourceFromFile: (uri: Uri) =>
+          uri.fsPath === ignoredTarget.document.uri.fsPath
+            ? { type: Status.IGNORED }
+            : { type: Status.UNVERSIONED }
+      } as unknown as Repository;
+      openRepositoryLookup = () => repository;
+      lookup = async () => null;
+
+      active = ignoredTarget;
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal(errorMessages.length, 1);
+      assert.match(errorMessages[0], /ignored by SVN/);
+      assert.ok(errorMessages[0].includes(ignoredTarget.document.uri.fsPath));
+      assert.equal(informationMessages.length, 0);
+
+      active = unversionedTarget;
+      await (
+        commandHandlers.get("svn.blame.toggleFile") as () => Promise<void>
+      )();
+      assert.equal(errorMessages.length, 1);
+      assert.equal(informationMessages.length, 1);
+      assert.match(informationMessages[0], /Add and commit the file first/);
+    });
+
+    test("stays silent during non-interactive auto-blame for files outside opened SVN repositories", async () => {
+      const target = fullEditor("/outside/auto.py");
+      active = target;
+      openRepositoryLookup = () => null;
+      lookup = async () => null;
+
+      listeners.get("onDidChangeActiveTextEditor")!(target);
+      await new Promise(resolve => setImmediate(resolve));
+
+      assert.equal(errorMessages.length, 0);
+      assert.equal(informationMessages.length, 0);
     });
   });
 });
