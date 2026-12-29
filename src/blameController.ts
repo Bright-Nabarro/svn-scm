@@ -383,7 +383,7 @@ export class BlameController implements Disposable {
       );
       if (
         !this.isRequestCurrent(file, request, document, documentVersion) ||
-        !this.canBlameResolution(resolution, interactive)
+        !this.canBlameResolution(resolution, document.uri, interactive)
       ) {
         return;
       }
@@ -402,7 +402,7 @@ export class BlameController implements Disposable {
         );
         if (
           !this.isRequestCurrent(file, request, document, documentVersion) ||
-          !this.canBlameResolution(resolution, interactive)
+          !this.canBlameResolution(resolution, document.uri, interactive)
         ) {
           return;
         }
@@ -622,9 +622,28 @@ export class BlameController implements Disposable {
 
   private canBlameResolution(
     resolution: RepositoryResolution | null,
+    uri: Uri,
     interactive: boolean
   ): resolution is RepositoryResolution {
     if (!resolution) {
+      if (interactive) {
+        const openRepository = this.sourceControlManager.getRepository(uri);
+        if (!openRepository) {
+          window.showErrorMessage(
+            `Unable to show SVN blame: "${uri.fsPath}" is not in an opened SVN workspace repository.`
+          );
+        } else if (
+          openRepository.getResourceFromFile(uri)?.type === Status.IGNORED
+        ) {
+          window.showErrorMessage(
+            `Unable to show SVN blame: "${uri.fsPath}" is ignored by SVN.`
+          );
+        } else {
+          window.showInformationMessage(
+            "SVN blame requires committed history. Add and commit the file first."
+          );
+        }
+      }
       return false;
     }
 
