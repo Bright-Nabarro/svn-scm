@@ -1,3 +1,10 @@
+# [2.26.2](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.2) (2026-12-29)
+
+### Bug Fixes
+
+* **File Blame**: Keep left-side blame column labels independent of code syntax highlighting styles (#19).
+* **File Blame**: Show a clear notification when **Toggle File Blame** is triggered on a file outside any opened SVN workspace repository, or on an ignored or unversioned file, while keeping non-interactive `svn.blame.auto` silent.
+
 # [2.26.1](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.1) (2026-12-27)
 
 ### Changes
