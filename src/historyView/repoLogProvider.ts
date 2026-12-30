@@ -32,6 +32,7 @@ import {
   copyCommitToClipboard,
   ensureCommitPaths,
   fetchMore,
+  findCachedCommit,
   getCommitIcon,
   getCommitLabel,
   getCommitToolTip,
@@ -160,12 +161,19 @@ export class RepoLogProvider
       () =>
         commands.registerCommand(
           "svn.repolog.copymsg",
-          async (item: ILogTreeItem) => copyCommitToClipboard("msg", item)
+          async (item: ILogTreeItem | string, repoKey?: string) =>
+            copyCommitToClipboard("msg", item, revision =>
+              findCachedCommit(
+                repoKey ? this.logCache.get(repoKey) : undefined,
+                revision
+              )
+            )
         ),
       () =>
         commands.registerCommand(
           "svn.repolog.copyrevision",
-          async (item: ILogTreeItem) => copyCommitToClipboard("revision", item)
+          async (item: ILogTreeItem | string) =>
+            copyCommitToClipboard("revision", item)
         ),
       () =>
         commands.registerCommand(
@@ -618,12 +626,17 @@ export class RepoLogProvider
       ti.tooltip = `${svnTarget} since ${from}`;
     } else if (element.kind === LogTreeItemKind.Commit) {
       const commit = element.data as ISvnLogEntry;
+      const cached = this.getCached(element);
       ti = new TreeItem(
         getCommitLabel(commit),
         TreeItemCollapsibleState.Collapsed
       );
       ti.description = getCommitDescription(commit);
-      ti.tooltip = getCommitToolTip(commit);
+      ti.tooltip = getCommitToolTip(commit, {
+        copyRevisionCommand: "svn.repolog.copyrevision",
+        copyMessageCommand: "svn.repolog.copymsg",
+        copyMessageArgs: [commit.revision, cached.svnTarget.toString(true)]
+      });
       ti.iconPath = getCommitIcon(commit.author);
       ti.contextValue = "commit";
     } else if (element.kind === LogTreeItemKind.CommitDetail) {

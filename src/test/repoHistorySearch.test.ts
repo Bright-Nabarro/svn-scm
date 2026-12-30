@@ -1,9 +1,15 @@
 import * as assert from "assert";
 import * as fs from "node:fs";
 import * as path from "path";
-import { commands, EventEmitter, Uri } from "vscode";
+import { commands, env, EventEmitter, MarkdownString, Uri } from "vscode";
 import { ISvnLogEntry } from "../common/types";
-import { ILogTreeItem, LogTreeItemKind } from "../historyView/common";
+import {
+  copyCommitToClipboard,
+  findCachedCommit,
+  getCommitToolTip,
+  ILogTreeItem,
+  LogTreeItemKind
+} from "../historyView/common";
 import {
   createAllHistoryRange,
   parseDateRangeInput,
@@ -264,6 +270,105 @@ suite("SVN History Search and Range Tests", () => {
       } finally {
         (repository as any).log = originalLog;
       }
+    } finally {
+      dispose();
+    }
+  });
+
+  test("commit tooltips render interactive trusted Markdown with working copy links", async () => {
+    const { provider, dispose } = createProvider();
+    const state = provider as any;
+    try {
+      const children = await provider.getChildren(undefined);
+      const commitNode = children.find(
+        item => item.kind === LogTreeItemKind.Commit
+      );
+      assert.ok(commitNode, "expected at least one commit item");
+      const treeItem = await provider.getTreeItem(commitNode);
+      assert.ok(treeItem.tooltip instanceof MarkdownString);
+      assert.equal(treeItem.tooltip.supportThemeIcons, true);
+      assert.deepStrictEqual(treeItem.tooltip.isTrusted, {
+        enabledCommands: ["svn.repolog.copyrevision", "svn.repolog.copymsg"]
+      });
+      assert.ok(
+        treeItem.tooltip.value.includes("](command:svn.repolog.copyrevision?"),
+        "tooltip must include a markdown link so VS Code keeps hover interactive"
+      );
+      assert.ok(
+        treeItem.tooltip.value.includes("](command:svn.repolog.copymsg?"),
+        "tooltip must include Copy Message command link"
+      );
+
+      const sampleCommit: ISvnLogEntry = {
+        revision: "735423",
+        author: "alice@example.com",
+        date: "2026-12-29T07:04:59.000Z",
+        msg: "line1 [fake](command:evil)\nline2 <script>x</script>",
+        paths: []
+      };
+      const md = getCommitToolTip(sampleCommit, {
+        copyRevisionCommand: "svn.repolog.copyrevision",
+        copyMessageCommand: "svn.repolog.copymsg",
+        copyMessageArgs: ["735423", "repo-key"]
+      });
+      const escape = (v: string) => new MarkdownString().appendText(v).value;
+      assert.ok(md.value.includes(escape("alice@example.com")));
+      assert.ok(
+        md.value.includes(
+          `${escape("line1 [fake](command:evil)")}  \n${escape("line2 <script>x</script>")}`
+        )
+      );
+      assert.ok(!md.value.includes("](command:evil)"));
+
+      const emptyMd = getCommitToolTip(
+        { ...sampleCommit, msg: "   " },
+        {
+          copyRevisionCommand: "svn.repolog.copyrevision",
+          copyMessageCommand: "svn.repolog.copymsg",
+          copyMessageArgs: ["735423", "repo-key"]
+        }
+      );
+      assert.ok(emptyMd.value.includes("*(no commit message)*"));
+
+      const cached = state.logCache.values().next().value;
+      cached.rangeCache = {
+        range: createAllHistoryRange(),
+        entries: [sampleCommit]
+      };
+      assert.strictEqual(findCachedCommit(cached, "735423"), sampleCommit);
+
+      const copied: string[] = [];
+      const origClipboard = env.clipboard;
+      const descriptor = Object.getOwnPropertyDescriptor(env, "clipboard");
+      Object.defineProperty(env, "clipboard", {
+        configurable: true,
+        value: {
+          writeText: async (text: string) => {
+            copied.push(text);
+          }
+        }
+      });
+      try {
+        await copyCommitToClipboard("revision", "735423");
+        await copyCommitToClipboard("msg", "735423", rev =>
+          findCachedCommit(cached, rev)
+        );
+        await copyCommitToClipboard("msg", {
+          kind: LogTreeItemKind.Commit,
+          data: sampleCommit
+        });
+      } finally {
+        if (descriptor) {
+          Object.defineProperty(env, "clipboard", descriptor);
+        } else {
+          (env as any).clipboard = origClipboard;
+        }
+      }
+      assert.deepStrictEqual(copied, [
+        "735423",
+        sampleCommit.msg,
+        sampleCommit.msg
+      ]);
     } finally {
       dispose();
     }

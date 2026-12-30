@@ -5,6 +5,7 @@ import relativeTime from "dayjs/plugin/relativeTime";
 import {
   commands,
   env,
+  MarkdownString,
   TextDocumentShowOptions,
   ThemeIcon,
   TreeItem,
@@ -323,19 +324,43 @@ export function getIconObject(iconName: string): { light: Uri; dark: Uri } {
   };
 }
 
-export async function copyCommitToClipboard(what: string, item: ILogTreeItem) {
+export function findCachedCommit(
+  cached: ICachedLog | undefined,
+  revision: string
+): ISvnLogEntry | undefined {
+  if (!cached) {
+    return undefined;
+  }
+  return (
+    cached.rangeCache?.entries.find(entry => entry.revision === revision) ??
+    cached.entries.find(entry => entry.revision === revision)
+  );
+}
+
+export async function copyCommitToClipboard(
+  what: "msg" | "revision",
+  item: ILogTreeItem | string,
+  resolveCommit?: (revision: string) => ISvnLogEntry | undefined
+): Promise<void> {
   const clipboard = (env as any).clipboard;
   if (clipboard === undefined) {
     window.showErrorMessage("Clipboard is supported in VS Code 1.30 and newer");
     return;
   }
-  if (item.kind === LogTreeItemKind.Commit) {
-    const commit = item.data as ISvnLogEntry;
-    switch (what) {
-      case "msg":
-      case "revision":
-        await clipboard.writeText(commit[what]);
+  if (typeof item === "string") {
+    if (what === "revision") {
+      await clipboard.writeText(item);
+      return;
     }
+    const commit = resolveCommit?.(item);
+    if (commit) {
+      await clipboard.writeText(commit.msg);
+    }
+    return;
+  }
+  if (item && item.kind === LogTreeItemKind.Commit) {
+    const commit = item.data as ISvnLogEntry;
+    await clipboard.writeText(commit[what]);
   }
 }
 
@@ -475,15 +500,59 @@ export function getCommitLabel(commit: ISvnLogEntry): string {
   return commit.msg.split(/\r?\n/, 1)[0];
 }
 
-export function getCommitToolTip(commit: ISvnLogEntry): string {
+export interface ICommitTooltipActions {
+  readonly copyRevisionCommand: string;
+  readonly copyMessageCommand: string;
+  readonly copyMessageArgs: readonly unknown[];
+}
+
+function appendMultilineMarkdownText(md: MarkdownString, value: string): void {
+  const lines = value.split(/\r?\n/);
+  for (let index = 0; index < lines.length; index++) {
+    if (index > 0) {
+      md.appendMarkdown("  \n");
+    }
+    md.appendText(lines[index]);
+  }
+}
+
+export function getCommitToolTip(
+  commit: ISvnLogEntry,
+  actions: ICommitTooltipActions
+): MarkdownString {
   let date = commit.date;
   if (!isNaN(Date.parse(date))) {
-    date = new Date(date).toString();
+    date = new Date(date).toLocaleString();
   }
-  return `Author: ${commit.author}
-${date}
-Revision: ${commit.revision}
-Message: ${commit.msg}`;
+  const md = new MarkdownString("", true);
+  md.appendMarkdown("$(account) **");
+  md.appendText(commit.author || "unknown");
+  md.appendMarkdown("**");
+  if (date) {
+    md.appendMarkdown(" · ");
+    md.appendText(date);
+  }
+  md.appendMarkdown(` · \`r${commit.revision}\``);
+
+  const message = commit.msg?.trim();
+  md.appendMarkdown("\n\n---\n\n");
+  if (message) {
+    appendMultilineMarkdownText(md, message);
+  } else {
+    md.appendMarkdown("*(no commit message)*");
+  }
+
+  const copyRevArgs = encodeURIComponent(JSON.stringify([commit.revision]));
+  const copyMsgArgs = encodeURIComponent(
+    JSON.stringify(actions.copyMessageArgs)
+  );
+  md.appendMarkdown(
+    `\n\n---\n\n[$(copy) Copy r${commit.revision}](command:${actions.copyRevisionCommand}?${copyRevArgs}) · [$(copy) Copy Message](command:${actions.copyMessageCommand}?${copyMsgArgs})`
+  );
+  md.isTrusted = {
+    enabledCommands: [actions.copyRevisionCommand, actions.copyMessageCommand]
+  };
+  return md;
 }
 
 function resolveLocalUri(repo: IRemoteRepository, arg: Uri): Uri | undefined {

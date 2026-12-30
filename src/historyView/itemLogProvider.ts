@@ -26,6 +26,7 @@ import {
   appendRangeFooterItems,
   copyCommitToClipboard,
   fetchMore,
+  findCachedCommit,
   getCommitIcon,
   getCommitLabel,
   getCommitToolTip,
@@ -119,12 +120,16 @@ export class ItemLogProvider
       () =>
         commands.registerCommand(
           "svn.itemlog.copymsg",
-          async (item: ILogTreeItem) => copyCommitToClipboard("msg", item)
+          async (item: ILogTreeItem | string) =>
+            copyCommitToClipboard("msg", item, revision =>
+              findCachedCommit(this.currentItem, revision)
+            )
         ),
       () =>
         commands.registerCommand(
           "svn.itemlog.copyrevision",
-          async (item: ILogTreeItem) => copyCommitToClipboard("revision", item)
+          async (item: ILogTreeItem | string) =>
+            copyCommitToClipboard("revision", item)
         ),
       () =>
         commands.registerCommand(
@@ -468,7 +473,11 @@ export class ItemLogProvider
       ti = new TreeItem(getCommitLabel(commit), TreeItemCollapsibleState.None);
       ti.description = getCommitDescription(commit);
       ti.iconPath = getCommitIcon(commit.author);
-      ti.tooltip = getCommitToolTip(commit);
+      ti.tooltip = getCommitToolTip(commit, {
+        copyRevisionCommand: "svn.itemlog.copyrevision",
+        copyMessageCommand: "svn.itemlog.copymsg",
+        copyMessageArgs: [commit.revision]
+      });
       ti.contextValue = "diffable";
       ti.command = {
         command: "svn.itemlog.openDiff",

@@ -1,7 +1,14 @@
 import * as assert from "assert";
 import * as fs from "node:fs";
 import * as path from "path";
-import { commands, EventEmitter, Uri, window, workspace } from "vscode";
+import {
+  commands,
+  EventEmitter,
+  MarkdownString,
+  Uri,
+  window,
+  workspace
+} from "vscode";
 import { ISvnLogEntry, SvnUriAction } from "../common/types";
 import { ILogTreeItem, LogTreeItemKind, openDiff } from "../historyView/common";
 import {
@@ -306,5 +313,36 @@ suite("File History Search and Range Tests", () => {
     provider.dispose();
     assert.equal(emitterDisposed, 1);
     assert.equal(controllerDisposed, 1);
+  });
+
+  test("File History commit tooltips render interactive trusted Markdown links", async () => {
+    const { provider, dispose } = createProvider();
+    try {
+      const doc = await workspace.openTextDocument(authFile);
+      const editor = await window.showTextDocument(doc);
+      await provider.editorChanged(editor);
+
+      const roots = await provider.getChildren(undefined);
+      const children = await provider.getChildren(roots[0]);
+      const commitNode = children.find(
+        item => item.kind === LogTreeItemKind.Commit
+      );
+      assert.ok(commitNode, "expected at least one file commit item");
+
+      const treeItem = await provider.getTreeItem(commitNode);
+      assert.ok(treeItem.tooltip instanceof MarkdownString);
+      assert.equal(treeItem.tooltip.supportThemeIcons, true);
+      assert.deepStrictEqual(treeItem.tooltip.isTrusted, {
+        enabledCommands: ["svn.itemlog.copyrevision", "svn.itemlog.copymsg"]
+      });
+      assert.ok(
+        treeItem.tooltip.value.includes("](command:svn.itemlog.copyrevision?")
+      );
+      assert.ok(
+        treeItem.tooltip.value.includes("](command:svn.itemlog.copymsg?")
+      );
+    } finally {
+      dispose();
+    }
   });
 });
