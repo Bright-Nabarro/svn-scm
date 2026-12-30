@@ -19,10 +19,15 @@ export class PathNormalizer {
   public readonly branchRoot: Uri;
   public readonly checkoutRoot?: Uri;
 
-  constructor(public readonly repoInfo: ISvnInfo) {
+  constructor(
+    public readonly repoInfo: ISvnInfo,
+    localRoot?: string
+  ) {
     this.repoRoot = Uri.parse(repoInfo.repository.root);
     this.branchRoot = Uri.parse(repoInfo.url);
-    if (repoInfo.wcInfo && repoInfo.wcInfo.wcrootAbspath) {
+    if (localRoot) {
+      this.checkoutRoot = Uri.file(localRoot);
+    } else if (repoInfo.wcInfo && repoInfo.wcInfo.wcrootAbspath) {
       this.checkoutRoot = Uri.file(repoInfo.wcInfo.wcrootAbspath);
     }
   }
@@ -54,7 +59,9 @@ export class PathNormalizer {
       if (this.checkoutRoot === undefined) {
         throw new Error("Local paths are not");
       }
-      target = nativepath.relative(this.checkoutRoot.fsPath, fpath);
+      target = nativepath
+        .relative(this.checkoutRoot.fsPath, fpath)
+        .replace(/\\/g, "/");
       target = path.join(this.fromRootToBranch(), target);
     } else if (kind === ResourceKind.LocalRelative) {
       if (path.isAbsolute(fpath)) {

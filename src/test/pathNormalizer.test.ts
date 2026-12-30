@@ -142,5 +142,53 @@ suite("SVN URLs parsing", () => {
         "d:\\work\\checkout\\src\\app.ts"
       );
     });
+
+    test("maps subfolder workspace root against subfolder branch URL on Windows", function () {
+      const nm = new PathNormalizer(
+        {
+          repository: { root: "svn://rootdomain.com/repo" },
+          url: "svn://rootdomain.com/repo/trunk/development/server",
+          wcInfo: { wcrootAbspath: "E:\\cpyworkspace\\T-NARAKA" }
+        } as ISvnInfo,
+        "E:\\cpyworkspace\\T-NARAKA\\development\\server"
+      );
+      const parsed = nm.parse(
+        "/trunk/development/server/sync/fuxi_robot/bot.py"
+      );
+      assert.equal(parsed.relativeFromBranch, "sync/fuxi_robot/bot.py");
+      assert.equal(
+        parsed.localFullPath!.fsPath,
+        "e:\\cpyworkspace\\T-NARAKA\\development\\server\\sync\\fuxi_robot\\bot.py"
+      );
+    });
   }
+
+  test("maps subfolder workspace root when opened below working copy root", function () {
+    const nm = new PathNormalizer(
+      {
+        repository: { root: "svn://rootdomain.com/repo" },
+        url: "svn://rootdomain.com/repo/trunk/development/server",
+        wcInfo: { wcrootAbspath: "/home/user/wc" }
+      } as ISvnInfo,
+      "/home/user/wc/development/server"
+    );
+    const inner = nm.parse("/trunk/development/server/sync/bot.py");
+    assert.equal(
+      inner.localFullPath!.path,
+      "/home/user/wc/development/server/sync/bot.py"
+    );
+    const sibling = nm.parse("/trunk/development/client/app.cs");
+    assert.equal(
+      sibling.localFullPath!.path,
+      "/home/user/wc/development/client/app.cs"
+    );
+    const fromLocal = nm.parse(
+      "/home/user/wc/development/server/sync/bot.py",
+      ResourceKind.LocalFull
+    );
+    assert.equal(
+      fromLocal.remoteFullPath.path,
+      "/repo/trunk/development/server/sync/bot.py"
+    );
+  });
 });
