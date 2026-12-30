@@ -18,6 +18,10 @@ suite("Open Historical File and Line Offset Tests", () => {
   let repository: Repository;
   let filePath: string;
   let fileSvnUrl: Uri;
+  let subDir: string;
+  let subFilePath: string;
+  let subFileUrl: Uri;
+  let subFileRevs: [string, string];
 
   suiteSetup(async () => {
     await testUtil.activeExtension();
@@ -77,6 +81,47 @@ suite("Open Historical File and Line Offset Tests", () => {
 
     const info = await repository.getInfo(filePath);
     fileSvnUrl = Uri.parse(info.url);
+
+    const devDir = path.join(checkoutDir.fsPath, "development");
+    subDir = path.join(devDir, "server");
+    const subFileDir = path.join(subDir, "sync");
+    subFilePath = path.join(subFileDir, "bot.py");
+    fs.mkdirSync(subFileDir, { recursive: true });
+    fs.writeFileSync(
+      subFilePath,
+      ["def boot():", "    return 1", "def run():", "    return 2"].join("\n")
+    );
+    await repository.addFiles([devDir]);
+    await repository.commitFiles("Add subfolder bot.py", [
+      devDir,
+      subDir,
+      subFileDir,
+      subFilePath
+    ]);
+
+    fs.writeFileSync(
+      subFilePath,
+      [
+        "def boot():",
+        "    return 1",
+        "def run():",
+        "    return 3",
+        "def stop():",
+        "    return 4"
+      ].join("\n")
+    );
+    await repository.commitFiles("Update subfolder bot.py", [subFilePath]);
+
+    const subInfo = await repository.getInfo(subFilePath);
+    subFileUrl = Uri.parse(subInfo.url);
+    const revs = await repository.log(
+      "HEAD",
+      "1",
+      2,
+      subFileUrl.toString(true)
+    );
+    assert.equal(revs.length, 2);
+    subFileRevs = [revs[1].revision, revs[0].revision];
   });
 
   suiteTeardown(async () => {
@@ -228,5 +273,41 @@ suite("Open Historical File and Line Offset Tests", () => {
 
     fsInstance.dispose();
     assert.equal(fsInstance.getRevisionMetadata(uri2), undefined);
+  });
+
+  test("svn.openFile resolves local file when workspace is a subfolder of the working copy", async () => {
+    sourceControlManager.close(repository);
+    await sourceControlManager.tryOpenRepository(subDir);
+    const subRepo = sourceControlManager.getRepository(Uri.file(subDir));
+    assert.ok(subRepo);
+    await subRepo.initialStatusSettled;
+
+    try {
+      await openDiff(subRepo, subFileUrl, subFileRevs[0], subFileRevs[1]);
+
+      const active = window.activeTextEditor;
+      assert.ok(active, "diff editor should have an active text editor");
+      assert.equal(active.document.uri.scheme, "tempsvnfs");
+
+      const metadata = tempSvnFs.getRevisionMetadata(active.document.uri);
+      assert.ok(metadata?.localUri);
+      assert.equal(pathEquals(metadata.localUri.fsPath, subFilePath), true);
+
+      active.selection = new Selection(4, 0, 4, 0);
+      await commands.executeCommand("svn.openFile", active.document.uri);
+
+      const opened = window.activeTextEditor;
+      assert.ok(opened);
+      assert.equal(opened.document.uri.scheme, "file");
+      assert.equal(pathEquals(opened.document.uri.fsPath, subFilePath), true);
+      assert.equal(opened.selection.active.line, 4);
+    } finally {
+      sourceControlManager.close(subRepo);
+      await sourceControlManager.tryOpenRepository(checkoutDir.fsPath);
+      const restored = sourceControlManager.getRepository(checkoutDir);
+      assert.ok(restored);
+      repository = restored;
+      await repository.initialStatusSettled;
+    }
   });
 });

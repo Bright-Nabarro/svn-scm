@@ -1526,7 +1526,7 @@ export class Repository implements IRemoteRepository {
   }
 
   public getPathNormalizer(): PathNormalizer {
-    return new PathNormalizer(this.repository.info);
+    return new PathNormalizer(this.repository.info, this.workspaceRoot);
   }
 
   protected getCredentialServiceName() {
