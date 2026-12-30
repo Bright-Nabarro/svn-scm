@@ -1,3 +1,10 @@
+# [2.26.3](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.3) (2026-12-30)
+
+### Bug Fixes
+
+* **SVN History & File History**: Render commit tooltips as interactive trusted Markdown with **Copy Revision** and **Copy Message** actions so the pointer can move onto long commit hover panels to scroll, select text, or copy without dismissing the popup.
+* **Historical Diff / Open Local File**: Align `PathNormalizer` local root with the opened `Repository.workspaceRoot` instead of the physical working-copy root so opening local files (and syncing File History) from historical diffs works when a subfolder of an SVN working copy is opened.
+
 # [2.26.2](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.2) (2026-12-29)
 
 ### Bug Fixes
