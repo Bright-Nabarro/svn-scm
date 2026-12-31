@@ -1,3 +1,9 @@
+# [2.26.4](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.4) (2026-12-31)
+
+### Bug Fixes
+
+* **SVN History & File History**: Open the committed file version when a newly added file has no previous revision to compare, matching the Git-style preview flow.
+
 # [2.26.3](https://github.com/Bright-Nabarro/svn-scm/releases/tag/v2.26.3) (2026-12-30)
 
 ### Bug Fixes
