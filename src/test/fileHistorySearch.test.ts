@@ -291,6 +291,34 @@ suite("File History Search and Range Tests", () => {
     }
   });
 
+  test("opening the first file revision previews its committed content", async () => {
+    const { provider, dispose } = createProvider();
+
+    try {
+      const doc = await workspace.openTextDocument(otherFile);
+      const editor = await window.showTextDocument(doc);
+      await provider.refresh(undefined, editor);
+      const roots = await provider.getChildren(undefined);
+      const items = await provider.getChildren(roots[0]);
+      const firstCommit = items.find(
+        item =>
+          item.kind === LogTreeItemKind.Commit &&
+          (item.data as ISvnLogEntry).revision === "2"
+      );
+      assert.ok(firstCommit);
+
+      await provider.openDiffCmd(firstCommit);
+
+      assert.equal(window.activeTextEditor?.document.uri.scheme, "tempsvnfs");
+      assert.equal(
+        window.activeTextEditor?.document.getText(),
+        "export const o = 1;\n"
+      );
+    } finally {
+      dispose();
+    }
+  });
+
   test("ItemLogProvider.dispose disposes its event emitter and filter controller", () => {
     const provider = Object.create(
       ItemLogProvider.prototype

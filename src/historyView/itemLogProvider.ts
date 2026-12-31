@@ -339,8 +339,7 @@ export class ItemLogProvider
     }
 
     if (!prevRev) {
-      window.showWarningMessage("Cannot diff last commit");
-      return;
+      return openFileRemote(item.repo, item.svnTarget, commit.revision);
     }
     return openDiff(item.repo, item.svnTarget, prevRev, commit.revision);
   }
